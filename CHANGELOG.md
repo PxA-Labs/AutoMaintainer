@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps-dev**: Bump @types/react from 19.3.0 to 19.3.3 in /dashboard ([#582](https://github.com/PxA-Labs/AutoMaintainer/pull/582)) - @dependabot[bot]
 - **deps**: Bump @supabase/supabase-js from 2.119.1 to 2.119.2 in /dashboard ([#580](https://github.com/PxA-Labs/AutoMaintainer/pull/580)) - @dependabot[bot]
 - **deps-dev**: Bump @types/node from 26.6.6 to 26.6.10 in /dashboard ([#578](https://github.com/PxA-Labs/AutoMaintainer/pull/578)) - @dependabot[bot]
 - **deps**: Bump lucide-react from 1.75.0 to 1.80.0 in /dashboard ([#576](https://github.com/PxA-Labs/AutoMaintainer/pull/576)) - @dependabot[bot]
