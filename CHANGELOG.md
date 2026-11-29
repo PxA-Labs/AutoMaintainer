@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps-dev**: Bump @types/node from 26.6.6 to 26.6.10 in /dashboard ([#578](https://github.com/PxA-Labs/AutoMaintainer/pull/578)) - @dependabot[bot]
 - **deps**: Bump lucide-react from 1.75.0 to 1.80.0 in /dashboard ([#576](https://github.com/PxA-Labs/AutoMaintainer/pull/576)) - @dependabot[bot]
 - **deps**: Bump ossf/scorecard-action from 2.5.0 to 2.6.0 ([#584](https://github.com/PxA-Labs/AutoMaintainer/pull/584)) - @dependabot[bot]
 - **deps**: Bump amannn/action-semantic-pull-request from 6.1.2 to 6.1.4 ([#581](https://github.com/PxA-Labs/AutoMaintainer/pull/581)) - @dependabot[bot]
