@@ -187,6 +187,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump redis from 8.1.0 to 8.2.0 in /backend ([#593](https://github.com/PxA-Labs/AutoMaintainer/pull/593)) - @dependabot[bot]
+- **deps**: Bump litellm from 1.110.0 to 1.111.0 in /backend ([#592](https://github.com/PxA-Labs/AutoMaintainer/pull/592)) - @dependabot[bot]
+- **deps**: Bump pyyaml from 6.0.3 to 6.0.4 in /backend ([#591](https://github.com/PxA-Labs/AutoMaintainer/pull/591)) - @dependabot[bot]
+- **deps**: Bump langgraph from 1.2.22 to 1.2.24 in /backend ([#590](https://github.com/PxA-Labs/AutoMaintainer/pull/590)) - @dependabot[bot]
+- **deps**: Bump tree-sitter from 0.26.1 to 0.27.0 in /backend ([#589](https://github.com/PxA-Labs/AutoMaintainer/pull/589)) - @dependabot[bot]
+- **deps**: Bump google-adk from 2.14.1 to 2.15.1 in /backend ([#588](https://github.com/PxA-Labs/AutoMaintainer/pull/588)) - @dependabot[bot]
 - **deps**: Bump pydantic from 2.14.3 to 2.14.4 in /backend ([#587](https://github.com/PxA-Labs/AutoMaintainer/pull/587)) - @dependabot[bot]
 - **deps**: Bump langchain from 1.5.1 to 1.5.2 in /backend ([#586](https://github.com/PxA-Labs/AutoMaintainer/pull/586)) - @dependabot[bot]
 - **deps-dev**: Bump vitest from 5.1.1 to 5.1.2 in /dashboard ([#585](https://github.com/PxA-Labs/AutoMaintainer/pull/585)) - @dependabot[bot]
