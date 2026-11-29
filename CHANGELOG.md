@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump tree-sitter from 0.26.1 to 0.27.0 in /backend ([#589](https://github.com/PxA-Labs/AutoMaintainer/pull/589)) - @dependabot[bot]
 - **deps**: Bump google-adk from 2.14.1 to 2.15.1 in /backend ([#588](https://github.com/PxA-Labs/AutoMaintainer/pull/588)) - @dependabot[bot]
 - **deps**: Bump pydantic from 2.14.3 to 2.14.4 in /backend ([#587](https://github.com/PxA-Labs/AutoMaintainer/pull/587)) - @dependabot[bot]
 - **deps**: Bump langchain from 1.5.1 to 1.5.2 in /backend ([#586](https://github.com/PxA-Labs/AutoMaintainer/pull/586)) - @dependabot[bot]
