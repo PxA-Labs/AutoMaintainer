@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump the codeql-action group with 4 updates ([#579](https://github.com/PxA-Labs/AutoMaintainer/pull/579)) - @dependabot[bot]
 - **deps**: Bump fastapi from 0.162.7 to 0.165.0 in /backend ([#555](https://github.com/PxA-Labs/AutoMaintainer/pull/555)) - @dependabot[bot]
 - **deps**: Bump langchain from 1.5.0 to 1.5.1 in /backend ([#554](https://github.com/PxA-Labs/AutoMaintainer/pull/554)) - @dependabot[bot]
 - **deps**: Bump litellm from 1.109.1 to 1.110.0 in /backend ([#553](https://github.com/PxA-Labs/AutoMaintainer/pull/553)) - @dependabot[bot]
