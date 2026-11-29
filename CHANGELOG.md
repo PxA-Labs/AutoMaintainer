@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump google-adk from 2.14.1 to 2.15.1 in /backend ([#588](https://github.com/PxA-Labs/AutoMaintainer/pull/588)) - @dependabot[bot]
 - **deps**: Bump pydantic from 2.14.3 to 2.14.4 in /backend ([#587](https://github.com/PxA-Labs/AutoMaintainer/pull/587)) - @dependabot[bot]
 - **deps**: Bump langchain from 1.5.1 to 1.5.2 in /backend ([#586](https://github.com/PxA-Labs/AutoMaintainer/pull/586)) - @dependabot[bot]
 - **deps-dev**: Bump vitest from 5.1.1 to 5.1.2 in /dashboard ([#585](https://github.com/PxA-Labs/AutoMaintainer/pull/585)) - @dependabot[bot]
