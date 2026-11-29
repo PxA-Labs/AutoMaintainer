@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump pydantic from 2.14.3 to 2.14.4 in /backend ([#587](https://github.com/PxA-Labs/AutoMaintainer/pull/587)) - @dependabot[bot]
 - **deps**: Bump langchain from 1.5.1 to 1.5.2 in /backend ([#586](https://github.com/PxA-Labs/AutoMaintainer/pull/586)) - @dependabot[bot]
 - **deps-dev**: Bump vitest from 5.1.1 to 5.1.2 in /dashboard ([#585](https://github.com/PxA-Labs/AutoMaintainer/pull/585)) - @dependabot[bot]
 - **deps-dev**: Bump @axe-core/playwright from 4.14.0 to 4.14.1 in /dashboard ([#583](https://github.com/PxA-Labs/AutoMaintainer/pull/583)) - @dependabot[bot]
