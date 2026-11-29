@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump litellm from 1.110.0 to 1.111.0 in /backend ([#592](https://github.com/PxA-Labs/AutoMaintainer/pull/592)) - @dependabot[bot]
 - **deps**: Bump pyyaml from 6.0.3 to 6.0.4 in /backend ([#591](https://github.com/PxA-Labs/AutoMaintainer/pull/591)) - @dependabot[bot]
 - **deps**: Bump langgraph from 1.2.22 to 1.2.24 in /backend ([#590](https://github.com/PxA-Labs/AutoMaintainer/pull/590)) - @dependabot[bot]
 - **deps**: Bump tree-sitter from 0.26.1 to 0.27.0 in /backend ([#589](https://github.com/PxA-Labs/AutoMaintainer/pull/589)) - @dependabot[bot]
