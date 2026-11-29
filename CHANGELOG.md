@@ -187,6 +187,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps-dev**: Bump vitest from 5.1.1 to 5.1.2 in /dashboard ([#585](https://github.com/PxA-Labs/AutoMaintainer/pull/585)) - @dependabot[bot]
+- **deps-dev**: Bump @axe-core/playwright from 4.14.0 to 4.14.1 in /dashboard ([#583](https://github.com/PxA-Labs/AutoMaintainer/pull/583)) - @dependabot[bot]
+- **deps-dev**: Bump @types/react from 19.3.0 to 19.3.3 in /dashboard ([#582](https://github.com/PxA-Labs/AutoMaintainer/pull/582)) - @dependabot[bot]
+- **deps**: Bump @supabase/supabase-js from 2.119.1 to 2.119.2 in /dashboard ([#580](https://github.com/PxA-Labs/AutoMaintainer/pull/580)) - @dependabot[bot]
+- **deps-dev**: Bump @types/node from 26.6.6 to 26.6.10 in /dashboard ([#578](https://github.com/PxA-Labs/AutoMaintainer/pull/578)) - @dependabot[bot]
+- **deps**: Bump lucide-react from 1.75.0 to 1.80.0 in /dashboard ([#576](https://github.com/PxA-Labs/AutoMaintainer/pull/576)) - @dependabot[bot]
+- **deps**: Bump ossf/scorecard-action from 2.5.0 to 2.6.0 ([#584](https://github.com/PxA-Labs/AutoMaintainer/pull/584)) - @dependabot[bot]
+- **deps**: Bump amannn/action-semantic-pull-request from 6.1.2 to 6.1.4 ([#581](https://github.com/PxA-Labs/AutoMaintainer/pull/581)) - @dependabot[bot]
+- **deps**: Bump the codeql-action group with 4 updates ([#579](https://github.com/PxA-Labs/AutoMaintainer/pull/579)) - @dependabot[bot]
 - **deps**: Bump fastapi from 0.162.7 to 0.165.0 in /backend ([#555](https://github.com/PxA-Labs/AutoMaintainer/pull/555)) - @dependabot[bot]
 - **deps**: Bump langchain from 1.5.0 to 1.5.1 in /backend ([#554](https://github.com/PxA-Labs/AutoMaintainer/pull/554)) - @dependabot[bot]
 - **deps**: Bump litellm from 1.109.1 to 1.110.0 in /backend ([#553](https://github.com/PxA-Labs/AutoMaintainer/pull/553)) - @dependabot[bot]
