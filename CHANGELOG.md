@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- **deps-dev**: Bump vitest from 5.1.1 to 5.1.2 in /dashboard ([#585](https://github.com/PxA-Labs/AutoMaintainer/pull/585)) - @dependabot[bot]
 - **deps-dev**: Bump @axe-core/playwright from 4.14.0 to 4.14.1 in /dashboard ([#583](https://github.com/PxA-Labs/AutoMaintainer/pull/583)) - @dependabot[bot]
 - **deps-dev**: Bump @types/react from 19.3.0 to 19.3.3 in /dashboard ([#582](https://github.com/PxA-Labs/AutoMaintainer/pull/582)) - @dependabot[bot]
 - **deps**: Bump @supabase/supabase-js from 2.119.1 to 2.119.2 in /dashboard ([#580](https://github.com/PxA-Labs/AutoMaintainer/pull/580)) - @dependabot[bot]
