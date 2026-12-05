@@ -96,7 +96,7 @@ adk = [
 # google-adk 2.14.1 requires google-genai>=2.30,<3; lift it with ADK.
 # Supabase/pgvector is reached over PostgREST, so no Postgres driver here.
 rag = [
-    "google-genai>=2.34.0,<3",
+    "google-genai>=2.34.0,<4",
 ]
 
 [dependency-groups]
