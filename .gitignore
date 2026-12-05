@@ -4,7 +4,8 @@ out/
 venv/
 .venv/
 __pycache__/
-.env
+.env*
+!.env.example
 .DS_Store
 .agents/
 skills-lock.json
