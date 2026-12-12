@@ -14,7 +14,7 @@
     "@monaco-editor/react": "^4.7.0",
     "@supabase/supabase-js": "^2.120.0",
     "@xterm/addon-fit": "^0.11.0",
-    "framer-motion": "^14.14.0",
+    "framer-motion": "^15.0.2",
     "lucide-react": "^1.86.0",
     "next": "16.5.0",
     "react": "19.3.1",
