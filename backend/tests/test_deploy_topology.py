@@ -7,6 +7,8 @@ only; Docker is not needed (scripts/compose-smoke.sh runs the real stack).
 """
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -87,9 +89,30 @@ def test_compose_reads_secrets_from_uncommitted_env_file(service):
     assert {"path": "backend/.env", "required": False} in env_files
 
 
+def _git_ignores(path: str) -> bool:
+    # Ask git itself, so the check follows .gitignore semantics (globs and
+    # negations such as ``.env*`` / ``!.env.example``) rather than one literal line.
+    result = subprocess.run(
+        ["git", "check-ignore", "--no-index", "-q", path],
+        cwd=REPO_ROOT,
+        capture_output=True,
+    )
+    if result.returncode not in (0, 1):
+        pytest.skip(f"git check-ignore unavailable: {result.stderr!r}")
+    return result.returncode == 0
+
+
 def test_env_file_is_ignored_by_git_and_docker():
-    gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
-    assert ".env" in [line.strip() for line in gitignore]
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    for secret_file in (
+        ".env",
+        "backend/.env",
+        "backend/.env.local",
+        "backend/.env.production",
+    ):
+        assert _git_ignores(secret_file), f"{secret_file} must be git-ignored"
+    assert not _git_ignores("backend/.env.example"), "the template must stay tracked"
     dockerignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
     assert "**/.env" in dockerignore.splitlines()
 
