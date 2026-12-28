@@ -1668,6 +1668,8 @@ async def run_llm_with_tools(
             return await run_llm(
                 system_prompt, user_prompt, estimated_tokens=estimated_tokens
             )
+        except spend.SpendCapExceeded:
+            raise
         except Exception as e2:
             print(f"LLM execution completely failed: {e2}")
             run_id = current_run_id.get(None)

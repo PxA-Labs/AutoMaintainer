@@ -156,6 +156,8 @@ def reserve(run_id: str, org: Optional[str], estimate_micro: int) -> None:
     if run_cap is None and org_cap is None:
         return
     if org_cap is not None and not org:
+        with _lock:
+            _cap_hit.add(run_id)
         raise SpendCapExceeded("the organization spend cap cannot be checked")
     run_key, org_key = _keys(run_id, org, run_cap, org_cap)
     try:
@@ -170,6 +172,8 @@ def reserve(run_id: str, org: Optional[str], estimate_micro: int) -> None:
             _TTL_SECONDS,
         )
     except redis.RedisError as e:
+        with _lock:
+            _cap_hit.add(run_id)
         raise SpendCapExceeded(f"spend cannot be checked: {e}") from e
     if not result[0]:
         with _lock:
@@ -187,12 +191,15 @@ def settle(run_id: str, org: Optional[str], reserved: int, actual: int) -> None:
     if run_cap is None and org_cap is None:
         return
     delta = actual - reserved
+    over = False
     try:
         client = get_redis_client()
         for key, cap in zip(_keys(run_id, org, run_cap, org_cap), (run_cap, org_cap)):
             if key and client.incrby(key, delta) > cap:
-                raise SpendCapExceeded("over the cap")
-    except (redis.RedisError, SpendCapExceeded):
+                over = True
+    except redis.RedisError:
+        over = True
+    if over:
         with _lock:
             _cap_hit.add(run_id)
 
