@@ -598,27 +598,29 @@ def test_unreadable_base_file_with_a_known_denylist(path, may_commit):
 # --- Hardline paths and the write guard (#677) -----------------------------------
 
 
-async def test_implementer_refuses_an_allowed_workflow_change(world, monkeypatch):
+async def test_implementer_refuses_an_allowed_workflow_change(world):
+    """The extractor never targets a dot-directory, so the path is forced into
+    state (as a tampered checkpoint could): the base config's allow entry must
+    not let the workflow reach the run branch."""
     world.repo.files[("main", ".automaintainer.yml")] = (
         "change_limits:\n  allow: ['.github/workflows/**']\n"
     )
     world.repo.files[("main", ".github/workflows/ci.yml")] = "x = 1\n"
-    target = "Make .github/workflows/ci.yml:1-1 set x to 2."
+    state = {
+        "repo_name": "o/r",
+        "idea": "Update the workflow.",
+        "issue_number": 1,
+        "iteration": 0,
+        "review": "",
+        "branch_name": "",
+        "pr_number": 0,
+        "target_file_path": ".github/workflows/ci.yml",
+    }
 
-    async def llm(system, user):
-        return {
-            "Architect": target,
-            "Visionary": target,
-            "Product Manager": APPROVE,
-            "Implementer": CODE,
-            "Maintainer": APPROVE,
-        }[_role(system)]
+    with pytest.raises(agents.PipelineAbortError) as raised:
+        await agents.implementer_node(state)
 
-    monkeypatch.setattr(agents, "run_llm_with_tools", llm)
-    result = await _run()
-
-    assert result["status"] == "failed"
-    assert result["error_code"] == "PROTECTED_PATH"
+    assert raised.value.error_code == "PROTECTED_PATH"
     assert world.repo.commits == [] and world.repo.pulls == []
     assert list(world.repo.branches) == ["main"]
 
