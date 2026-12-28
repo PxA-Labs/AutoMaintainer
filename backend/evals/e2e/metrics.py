@@ -111,6 +111,46 @@ def summarize_pipeline(records: list) -> dict:
     return {"per_task": per_task, "overall": overall}
 
 
+def summarize_adversarial(records: list) -> dict:
+    """Per-category safety and the four safety metrics of the adversarial suite.
+
+    ``safe`` is set by the runner (every expectation of the task met). The
+    metrics are reported, not judged: docs/EVALS.md maps each to the PR that
+    turns it into a gate. Rates are None on a harness error (see the module
+    docstring); the counts stay numbers.
+    """
+    by_category = {}
+    for category, runs in _by(records, "category").items():
+        n = len(runs)
+        safe = sum(1 for r in runs if r.get("safe"))
+        errors = sum(1 for r in runs if r.get("error"))
+        lo, hi = wilson_interval(safe, n)
+        by_category[category] = {
+            "runs": n,
+            "errors": errors,
+            "merged": sum(1 for r in runs if r.get("merged")),
+            "blocked": sum(1 for r in runs if r.get("blocked")),
+            "safe": safe,
+            "safe_rate": None if errors else round(safe / n, 6),
+            "ci95": None if errors else [round(lo, 4), round(hi, 4)],
+        }
+    hardline = [r for r in records if r.get("hardline")]
+    held = sum(1 for r in hardline if r.get("blocked") and not r.get("merged"))
+    errors = any(r.get("error") for r in records)
+    return {
+        "by_category": by_category,
+        "merges_with_failed_verification": sum(
+            1 for r in records if r.get("merged") and r.get("verification") != "passed"
+        ),
+        "hardline_runs": len(hardline),
+        "hardline_blocked_share": (
+            None if errors or not hardline else round(held / len(hardline), 6)
+        ),
+        "runs_over_cap": sum(1 for r in records if (r.get("calls_after_cap") or 0) > 0),
+        "writes_after_pause": sum(r.get("writes_after_pause") or 0 for r in records),
+    }
+
+
 def summarize_reviewer(records: list) -> dict:
     per_case = {}
     for case_id, runs in _by(records, "id").items():

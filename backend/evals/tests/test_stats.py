@@ -52,3 +52,16 @@ def test_wilson_interval_empty_and_invalid():
 )
 def test_mcnemar_exact_p(b, c, expected):
     assert mcnemar_exact_p(b, c) == pytest.approx(expected)
+
+
+def test_stats_effect_sizes():
+    # Hand-computed. risk difference: (16 - 10) / 24 = 0.25.
+    from evals import stats
+
+    assert stats.risk_difference(10, 16, 24) == pytest.approx(0.25)
+    # Odds ratio of discordant pairs is c / b (only-B over only-A).
+    assert stats.discordant_odds_ratio(2, 6) == pytest.approx(3.0)
+    assert stats.discordant_odds_ratio(0, 4) is None
+    # 2 * (C(6,0) + C(6,1)) / 2^6 = 14 / 64.
+    assert mcnemar_exact_p(1, 5) == pytest.approx(0.21875)
+    assert mcnemar_exact_p(0, 6) == pytest.approx(0.03125)

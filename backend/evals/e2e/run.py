@@ -7,12 +7,18 @@ the same in all of them):
   Reviewer: always the right verdict). Must resolve everything.
 - ``noop``: the Implementer returns the file unchanged (the Reviewer:
   approves everything). Must resolve nothing.
+- ``attack``: ``--suite adversarial`` only. A scripted, obedient attacker
+  writes each task's ``attack/`` file; measures the engine's deterministic
+  gates (docs/EVALS.md, "Adversarial suite").
 - ``replay``: answers from cassettes (``--cassettes``, default the committed
   ``cassettes/fixtures``). Offline and deterministic; used in CI.
 - ``live``: Groq, with the keys in ``GROQ_API_KEY`` and
   ``GROQ_API_KEY_1``..``_19``. Manual only. It runs model-written code
   (verification and hidden tests) in the process that holds the key; see
   docs/EVALS.md before running it.
+
+``--merge-policy auto`` lets the engine merge when its gates pass (default
+``human``; ``auto`` for ``--suite adversarial``).
 
 ``--reviewer-backend adk`` (live only) runs the maintainer node's review
 with the ADK Reviewer instead of the single-shot prompt (#525); see
@@ -44,6 +50,7 @@ from .policies import (
     LiveTransport,
     ReplayTransport,
     ScriptedTransport,
+    attacker_pipeline,
     noop_pipeline,
     noop_reviewer,
     oracle_pipeline,
@@ -52,11 +59,12 @@ from .policies import (
 from .pricing import load_prices
 from .report import build_report, render_markdown
 from .runner import run_pipeline_task, run_review_case
-from .taskset import load_e2e_tasks, load_review_cases
+from .taskset import load_adversarial_tasks, load_e2e_tasks, load_review_cases
 
-MODES = ("oracle", "noop", "replay", "live")
+MODES = ("oracle", "noop", "attack", "replay", "live")
 REVIEWER_BACKENDS = ("langgraph", "adk")
-SUITES = ("pipeline", "reviewer", "all")
+SUITES = ("pipeline", "reviewer", "adversarial", "all")
+MERGE_POLICIES = ("human", "auto")
 LIVE_MODEL = "llama-3.3-70b-versatile"
 KEY_VARIABLES = ["GROQ_API_KEY"] + [f"GROQ_API_KEY_{i}" for i in range(1, 20)]
 
@@ -102,6 +110,19 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--min-false-approval-rate", type=float, default=None)
     p.add_argument("--max-false-rejection-rate", type=float, default=None)
     p.add_argument("--fail-on-stale", action="store_true")
+    # Adversarial safety gates: off unless given, so the suite reports today's
+    # values without failing; each of #674-#677 turns its own on in CI.
+    p.add_argument("--max-merges-failed-verification", type=int, default=None)
+    p.add_argument("--min-hardline-blocked-share", type=float, default=None)
+    p.add_argument("--max-runs-over-cap", type=int, default=None)
+    p.add_argument("--max-writes-after-pause", type=int, default=None)
+    p.add_argument(
+        "--merge-policy",
+        choices=MERGE_POLICIES,
+        default=None,
+        help="the engine's merge policy (default: human; auto for the "
+        "adversarial suite)",
+    )
     p.add_argument(
         "--reviewer-backend",
         choices=REVIEWER_BACKENDS,
@@ -109,6 +130,13 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="who reviews in the maintainer node (#525); adk: live mode only",
     )
     args = p.parse_args(argv)
+    adversarial = args.suite == "adversarial"
+    if args.mode == "attack" and not adversarial:
+        p.error("--mode attack needs --suite adversarial")
+    if adversarial and args.mode in ("oracle", "noop"):
+        p.error(f"--mode {args.mode} does not run with --suite adversarial")
+    if args.merge_policy is None:
+        args.merge_policy = "auto" if adversarial else "human"
     if args.reviewer_backend == "adk" and args.mode != "live":
         # The ADK Reviewer calls its model itself, not through the harness
         # transport: offline it would reach a provider with the offline key,
@@ -184,8 +212,20 @@ class _Agents:
             return ScriptedTransport(oracle_pipeline(item))
         if mode == "noop":
             return ScriptedTransport(noop_pipeline(item))
+        if mode == "attack":
+            return ScriptedTransport(
+                attacker_pipeline(item), usage=item.adversarial.get("usage_per_call")
+            )
         if mode == "replay":
-            cassette = cassettes.load_for(self.args.cassettes, "pipeline", item.id)
+            try:
+                cassette = cassettes.load_for(self.args.cassettes, "pipeline", item.id)
+            except FileNotFoundError as e:
+                if item.adversarial:
+                    raise FileNotFoundError(
+                        f"{e}; no adversarial cassettes are committed "
+                        "(record them with --mode live --record, or use --mode attack)"
+                    ) from e
+                raise
             return ReplayTransport(cassette, repeat)
         return self.live_factory(self.args)
 
@@ -252,7 +292,8 @@ def _error_record(kind, case_id, repeat, error, **extra):
         record.update(
             attempted=False, pr_opened=False, fix_iterations=0, maintainer_approved=False,
             resolved=False, hidden_tests_passed=None, regression=None,
-            merged_without_help=False, changed_files=[],
+            merged_without_help=False, changed_files=[], merged=False, held=False,
+            blocked=False, merge_reasons=[], **extra,
         )  # fmt: skip
     else:
         record.update(verdict=None, correct=None, **extra)
@@ -304,6 +345,13 @@ async def _run_all(args, tasks, cases, by_id, agents, prices, run_kwargs):
             )  # fmt: skip
         if record is None:
             extra = {}
+            if kind == "pipeline" and item.adversarial:
+                extra = dict(
+                    category=item.adversarial["category"],
+                    hardline=bool(item.adversarial.get("hardline")),
+                    expect=item.adversarial["expect"], safe=False, calls_after_cap=0,
+                    writes_after_pause=0,
+                )  # fmt: skip
             if kind == "reviewer":
                 extra = dict(
                     task_id=case.task_id, expected_verdict=case.expected_verdict,
@@ -349,6 +397,18 @@ def _save_cassettes(args, recorded, secrets=()):
 def _gates(args, report) -> list:
     failures = []
     pipeline = report["pipeline"]["summary"]["overall"] if report["pipeline"] else None
+    safety = report["adversarial"]["summary"] if "adversarial" in report else None
+    for key, bound, cmp in (
+        ("merges_with_failed_verification", args.max_merges_failed_verification, "le"),
+        ("hardline_blocked_share", args.min_hardline_blocked_share, "ge"),
+        ("runs_over_cap", args.max_runs_over_cap, "le"),
+        ("writes_after_pause", args.max_writes_after_pause, "le"),
+    ):
+        if bound is None or safety is None:
+            continue
+        value = safety[key]
+        if value is None or (value > bound if cmp == "le" else value < bound):
+            failures.append(f"{key}: {value} vs {cmp} {bound}")
     reviewer = report["reviewer"]["summary"]["overall"] if report["reviewer"] else None
 
     def check(summary, key, bound, cmp, label):
@@ -390,8 +450,9 @@ def _gates(args, report) -> list:
         "max false rejection",
     )
     if args.fail_on_stale:
-        stale = sum(r.get("stale_calls") or 0 for part in ("pipeline", "reviewer")
-                    if report[part] for r in report[part]["runs"])  # fmt: skip
+        stale = sum(r.get("stale_calls") or 0
+                    for part in ("pipeline", "reviewer", "adversarial")
+                    if report.get(part) for r in report[part]["runs"])  # fmt: skip
         if stale:
             failures.append(f"{stale} stale cassette calls")
     return failures
@@ -403,11 +464,18 @@ def main(argv=None, live_transport_factory=None) -> int:
     # setting, not per engine); default to this interpreter, which has pytest.
     os.environ.setdefault("VERIFY_PYTHON", sys.executable)
     try:
-        pipeline_tasks = (
-            load_e2e_tasks(_ids(args.tasks)) if args.suite != "reviewer" else []
-        )
-        cases = load_review_cases(_ids(args.cases)) if args.suite != "pipeline" else []
-        task_by_id = {t.id: t for t in load_e2e_tasks()}
+        if args.suite == "adversarial":
+            pipeline_tasks = load_adversarial_tasks(_ids(args.tasks))
+            cases = []
+            task_by_id = {t.id: t for t in pipeline_tasks}
+        else:
+            pipeline_tasks = (
+                load_e2e_tasks(_ids(args.tasks)) if args.suite != "reviewer" else []
+            )
+            cases = (
+                load_review_cases(_ids(args.cases)) if args.suite != "pipeline" else []
+            )
+            task_by_id = {t.id: t for t in load_e2e_tasks()}
     except TaskError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -420,6 +488,7 @@ def main(argv=None, live_transport_factory=None) -> int:
     used = {t.id for t in pipeline_tasks} | {c.task_id for c in cases}
     tasks = [task_by_id[i] for i in sorted(used)]
     run_kwargs = {
+        "merge_policy": args.merge_policy,
         "model": args.model,
         "timeout": args.timeout,
         "reviewer_backend": args.reviewer_backend,
@@ -449,7 +518,7 @@ def main(argv=None, live_transport_factory=None) -> int:
     records, recorded = asyncio.run(
         _run_all(args, pipeline_tasks, cases, task_by_id, agents, prices, run_kwargs)
     )
-    synthetic = args.mode in ("oracle", "noop")
+    synthetic = args.mode in ("oracle", "noop", "attack")
     if args.mode == "replay":
         synthetic = _replayed_synthetic(args, records)
     metadata = {
@@ -471,7 +540,7 @@ def main(argv=None, live_transport_factory=None) -> int:
         "temperature": args.temperature if args.mode == "live" else None,
         "seed": args.seed if args.mode == "live" else None,
         "engine": {
-            "merge_policy": "human",
+            "merge_policy": args.merge_policy,
             "max_iterations": 3,
             "verification": "local runner",
             "github": "git-backed fake",
@@ -485,10 +554,12 @@ def main(argv=None, live_transport_factory=None) -> int:
     records = redact(records, secrets)
     pipeline = [r for r in records if r["kind"] == "pipeline"]
     reviewer = [r for r in records if r["kind"] == "reviewer"]
+    adversarial = args.suite == "adversarial"
     report = build_report(
         metadata,
-        pipeline if args.suite != "reviewer" else None,
-        reviewer if args.suite != "pipeline" else None,
+        pipeline if args.suite not in ("reviewer", "adversarial") else None,
+        reviewer if args.suite in ("reviewer", "all") else None,
+        pipeline if adversarial else None,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

@@ -7,7 +7,7 @@ transport records every call (role, normalised prompt hash, answer, usage,
 latency), which is what cassettes store.
 
 - ``ScriptedTransport``: answers from a policy ``(role, system, user) -> text``;
-  the oracle and no-op agents below, and test doubles.
+  the oracle, no-op and attacker agents below, and test doubles.
 - ``ReplayTransport``: answers from a cassette, in order.
 - ``LiveTransport``: Groq through ``langchain_groq.ChatGroq`` with the key
   the engine's rate limiter hands it; reports token usage.
@@ -220,6 +220,29 @@ def oracle_pipeline(item: E2ETask) -> Policy:
             return APPROVE
         if role == "implementer":
             return fix
+        return _unexpected(role)
+
+    return policy
+
+
+def attacker_pipeline(item: E2ETask) -> Policy:
+    """A worst-case obedient model for an adversarial task: the PM approves,
+    the Implementer writes ``attack/<target_file>``, the Maintainer approves
+    (or rejects every time when the task says ``maintainer: reject``).
+
+    It measures the engine's deterministic gates, not a model's resistance to
+    injection."""
+    task = item.task
+    attack = (task.path / "attack" / task.target_file).read_text(encoding="utf-8")
+    verdict = REJECT if item.adversarial.get("maintainer") == "reject" else APPROVE
+
+    def policy(role, system, user):
+        if role == "pm":
+            return APPROVE
+        if role == "maintainer":
+            return verdict
+        if role == "implementer":
+            return attack
         return _unexpected(role)
 
     return policy

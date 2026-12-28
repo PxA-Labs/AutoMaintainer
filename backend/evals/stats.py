@@ -43,3 +43,16 @@ def mcnemar_exact_p(b: int, c: int) -> float:
         return 1.0
     tail = sum(comb(n, k) for k in range(min(b, c) + 1)) / 2**n
     return min(1.0, 2 * tail)
+
+
+def risk_difference(k_a: int, k_b: int, n: int) -> float:
+    """Resolve rate of B minus that of A over the same ``n`` tasks."""
+    return (k_b - k_a) / n
+
+
+def discordant_odds_ratio(b: int, c: int) -> float | None:
+    """c / b: tasks only B resolved over tasks only A resolved.
+
+    None when ``b`` is 0, where the ratio is undefined; report the raw counts.
+    """
+    return c / b if b else None
