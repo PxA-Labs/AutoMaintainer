@@ -2,7 +2,8 @@
 
 This guide covers the supported ways to run AutoMaintainer outside a dev
 laptop: Docker Compose, one Google Cloud VM, Render and a single container (for
-example Hugging Face Spaces), plus hosting the dashboard on Vercel.
+example Hugging Face Spaces), plus hosting the dashboard on Vercel or AWS
+Amplify.
 It lists every environment variable the backend reads and the security rules
 for production.
 
@@ -550,8 +551,24 @@ never the service key) and `NEXT_PUBLIC_BACKEND_URL` in the Vercel project,
 and add the Vercel origin to the API's `ALLOWED_ORIGINS` and, for the
 install flow, `DASHBOARD_URL`.
 
-AWS Amplify is the planned host for the dashboard; this guide does not cover
-it yet.
+### Dashboard on AWS Amplify
+
+[`dashboard/amplify.jsonc`](../dashboard/amplify.jsonc) builds the same static
+export (`npm ci`, `npm run build`, output `out`). Create the app with the
+root directory `dashboard/`, and set `NEXT_PUBLIC_SUPABASE_URL`,
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` and `NEXT_PUBLIC_BACKEND_URL` in the Amplify
+console or CLI (Amplify does not read them from the config file). Add the
+Amplify origin to the API's `ALLOWED_ORIGINS` and `DASHBOARD_URL`.
+
+Known differences from Vercel, per Amplify's documentation at the time of
+writing:
+
+- Amplify builds on Node.js 24; CI tests the dashboard on Node 22.
+- Amplify cannot set custom response headers for a static export, so the
+  `vercel.json` headers (`X-Frame-Options: DENY`, `nosniff`, referrer
+  policy) are not sent. Put a CDN rule in front if you need them.
+- After the first deploy, check that `/admin/` and `/auth/callback/` load
+  their own pages (the export writes `<route>/index.html`).
 
 ## The image
 
