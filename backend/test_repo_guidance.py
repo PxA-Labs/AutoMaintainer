@@ -268,3 +268,12 @@ async def test_no_guidance_files_leave_implementer_prompt_unchanged(monkeypatch)
         f"Current file contents:\n{file_block}\n\n"
         "Maintainer feedback:\nNo feedback; implement the task."
     )
+
+
+@pytest.mark.parametrize(
+    "path", ["AGENTS.md", "CONTRIBUTING.md", ".github/CONTRIBUTING.md"]
+)
+def test_guidance_files_are_denied_to_agent_edits_by_default(path):
+    import change_limits as cl
+
+    assert cl.denied_by(path, cl.default_limits())

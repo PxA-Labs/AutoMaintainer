@@ -126,6 +126,10 @@ DEFAULT_DENYLIST = (
     "**/pytest/**",
     "**/_pytest/**",
     ".npmrc",
+    # Read into every later prompt as repository guidance (#687), so an
+    # agent edit to them would steer the runs that follow.
+    "AGENTS.md",
+    "CONTRIBUTING.md",
     CONFIG_FILE,
 )
 # Denied whatever the denylist or allowlist say.
