@@ -14,10 +14,8 @@ One review, in ``review_pull_request``:
    it sits at the base branch and is shared with the run's other steps.
 2. ``review`` builds a fresh ADK agent, runner and in-memory session (no
    module-level client, agent or session). The model is the engine's
-   ``ModelRouting.maintainer`` model; a Groq model goes through ADK's LiteLLM
-   wrapper with a key from the engine's rate limiter (its key pool and
-   budget), a Gemini model through ADK's native client (Vertex AI with the
-   process's Google credentials). The only tools are the four read-only ones
+   ``ModelRouting.maintainer`` model, run through ADK's LiteLLM wrapper with a
+   key from the engine's rate limiter (its key pool and budget). The only tools are the four read-only ones
    of ``tools.ReviewTools``; each result reaches the model inside an
    ``<untrusted-data>`` block, as do the directive and diff in the request.
 3. The answer is parsed with the same strict ``parse_decision`` into a
@@ -228,26 +226,12 @@ def _set(span, **attributes) -> None:
 # --- model and credentials ----------------------------------------------------------
 
 
-def _is_gemini(model_name: str) -> bool:
-    name = model_name.split("/", 1)[1] if "/" in model_name else model_name
-    return name.startswith("gemini") and (
-        "/" not in model_name or model_name.startswith(("vertex_ai/", "gemini/"))
-    )
-
-
 def build_model(model_name: str, api_key: Optional[str]):
     """The ADK model for ``model_name`` (the routed Maintainer model).
 
-    A Gemini name (``gemini-...``, ``vertex_ai/gemini-...``) uses ADK's
-    native client: on Vertex AI with GOOGLE_GENAI_USE_VERTEXAI,
-    GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION and the process's Google
-    credentials (no key here). Anything else goes through LiteLLM, on Groq
-    unless the name carries a provider prefix, with ``api_key``.
+    Every model goes through LiteLLM, on Groq unless the name carries a
+    provider prefix, with ``api_key``.
     """
-    if _is_gemini(model_name):
-        from google.adk.models.google_llm import Gemini
-
-        return Gemini(model=model_name.split("/", 1)[-1])
     from google.adk.models.lite_llm import LiteLlm
 
     routed = model_name if "/" in model_name else f"groq/{model_name}"
@@ -256,14 +240,12 @@ def build_model(model_name: str, api_key: Optional[str]):
 
 async def _acquire_key(model_name: str, estimated_tokens: int):
     """A key from the running engine's rate limiter (else the process one),
-    reserving ``estimated_tokens``, or None for a model that takes no key.
+    reserving ``estimated_tokens``.
 
     The limiter's own wait timeout is a rejection that says so, not a
     review timeout (the review's deadline cancels the wait instead, which
     the caller reports as the review timing out).
     """
-    if _is_gemini(model_name):
-        return None
     manager = await agents.get_rate_limit_manager()
     try:
         return await manager.acquire(estimated_tokens)

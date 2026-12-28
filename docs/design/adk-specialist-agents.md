@@ -16,7 +16,7 @@ Done in code:
 | Spike script for the Groq go/no-go | `backend/evals/spike_adk_groq.py` | #534 |
 | Reviewer comparison on the end-to-end evaluation set (`--reviewer-backend`) | `backend/evals/e2e/`, [docs/EVALS.md](../EVALS.md#comparing-reviewer-backends-525) | #531, #534 |
 | `search_code` backed by the code index when retrieval is on and the index holds the PR head; ripgrep otherwise | `backend/automaintainer/_specialists/tools.py` | #539 |
-| CI job that installs the `adk` and `rag` extras and fails if any specialist, ADK concurrency, RAG or red-team test is skipped | `test-extras` in `.github/workflows/ci-backend.yml` | #538 |
+| CI job that installs the `adk` extra and fails if any specialist, ADK concurrency, RAG or red-team test is skipped | `test-extras` in `.github/workflows/ci-backend.yml` | #538 |
 | Review tokens recorded as server-side metrics from the review's `TelemetryEvent` | `backend/telemetry_metrics.py` | #540 |
 
 Pending (owner steps; they need provider keys and cost money):
@@ -120,11 +120,11 @@ log sees far more than a truncated diff.
 timeout. Hitting any budget returns a rejection that says why, never an
 approval.
 
-**Model.** ADK targets Gemini first and reaches other providers through its
-LiteLLM wrapper. Before anything else, a spike must confirm that ADK can drive
-Llama 3.3 70B on Groq with reliable tool calls. If it cannot, the fallback is
-Gemini on Vertex AI for the Reviewer only, routed through `ModelRouting`, with
-its cost measured in the comparison.
+**Model.** The Reviewer reaches its model through ADK's LiteLLM wrapper.
+Before anything else, a spike must confirm that ADK can drive Llama 3.3 70B
+on Groq with reliable tool calls. If it cannot, the ADK Reviewer stays off.
+(The earlier fallback, Gemini on Vertex AI, was removed together with Google
+Cloud support.)
 
 ## Rules the boundary must keep
 
@@ -213,10 +213,9 @@ Code: `backend/automaintainer/_specialists/` (`contracts.py`,
   limiter's own wait timeout is a rejection that says no key was available,
   not a review timeout.
 - **Model and credentials.** `ModelRouting.maintainer` names the model. A
-  Groq model goes through ADK's `LiteLlm` with a key from the engine's rate
-  limiter (one key and one reservation per review, not per model call in
-  the loop). A Gemini name (`gemini-...` or `vertex_ai/gemini-...`) uses
-  ADK's native client on Vertex AI with the process's Google credentials.
+  model goes through ADK's `LiteLlm`, on Groq unless the name carries a
+  provider prefix, with a key from the engine's rate limiter (one key and
+  one reservation per review, not per model call in the loop).
 - **Fail closed.** Budgets, timeout, exceptions, a call to an unregistered
   tool, a stop requested by `engine.cancel()` (also one arriving during the
   final answer) and an invalid answer after the retry all return a
@@ -245,7 +244,7 @@ Code: `backend/automaintainer/_specialists/` (`contracts.py`,
   by #187, each aliased under its old top-level name, and the SDK packaging
   test pins that set.
 - **The engine's LLM transport is bypassed.** The ADK Reviewer calls the
-  provider through ADK (LiteLLM or the Gemini client), not through an
+  provider through ADK (its LiteLLM wrapper), not through an
   engine's injected `llm` transport. A host that injects its own transport
   (an SDK user, the eval harness's recording/replay) does not see the
   Reviewer's calls; with `reviewer_backend="adk"` they go to the provider.
@@ -257,7 +256,7 @@ Code: `backend/automaintainer/_specialists/` (`contracts.py`,
   the `needs_adk` tests (approve, reject, budgets, timeout, cancel, the
   red-team re-run, the two-engine isolation test) skip there. The
   `test-extras` job in `.github/workflows/ci-backend.yml` (#538) installs the
-  `adk` and `rag` extras, runs `tests/specialists`,
+  `adk` extra, runs `tests/specialists`,
   `tests/concurrency/test_concurrency_adk_reviewer.py`, `tests/rag` and
   `tests/redteam`, and fails if any of them is skipped. Rules 5 and 6 are
   therefore checked in CI. These tests use scripted fake models; they do not
@@ -287,14 +286,8 @@ and `--repeats` (default 3, at least 1). Exit codes: 0 for GO, 1 for NO-GO,
 
 **GO** (exit 0) when every repeat made at least one tool call, every call
 named a registered tool with a JSON object of arguments, and every answer
-parsed. Record the output in #525. On **NO-GO**, try the fallback, Gemini on
-Vertex AI for the Reviewer only: the same script with
-`--model vertex_ai/gemini-2.5-flash` and `GOOGLE_GENAI_USE_VERTEXAI=true`,
-`GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and Application Default
-Credentials. If it passes, route only the Reviewer there with
-`ModelRouting(maintainer="vertex_ai/gemini-2.5-flash")`; the other roles stay
-on Groq. Its cost must then be part of the comparison (Groq's pricing table
-in `evals/e2e/pricing.py` does not cover it; pass `--prices`).
+parsed. Record the output in #525. On **NO-GO**, keep
+`REVIEWER_BACKEND=langgraph`.
 
 ## Non-goals
 
@@ -350,8 +343,8 @@ written and are now resolved.
   the same resolution (`agents.resolve_retriever`: an engine's injected
   factory, #541, else a pgvector retriever over the run's database client).
   Both are behind `rag_retrieval_enabled`, off by default. Whether the PM
-  becomes a tool-using specialist is left until the retrieval numbers on the
-  evaluation set with Vertex embeddings are in: a retriever in the prompt is
+  becomes a tool-using specialist is left until retrieval has been measured
+  on real repositories: a retriever in the prompt is
   cheaper than a tool loop, and the loop only pays off if the PM needs to
   look further than the top chunks. Retrieved chunks are one more source of
   untrusted text; the red-team fixtures run with retrieval on, through the

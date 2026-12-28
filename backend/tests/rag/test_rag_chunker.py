@@ -149,7 +149,7 @@ SECRET_FILES = [
 
 @pytest.mark.parametrize("rel", SECRET_FILES)
 def test_secret_files_are_never_chunked(tmp_path, rel):
-    """They would be sent to Vertex and readable by every org member."""
+    """They could reach an LLM prompt and be readable by every org member."""
     path = tmp_path / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("API_TOKEN=do-not-index\n", encoding="utf-8")

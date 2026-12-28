@@ -2479,11 +2479,10 @@ def _default_retriever(scope):
 
     The organization comes from the repositories row, as for the indexing
     task. With ``scope.commit_sha`` the retriever is returned only when the
-    index holds exactly that commit. Queries are embedded with Vertex AI
-    (the ``rag`` extra); without it the first query raises ImportError,
-    which the callers log and treat as "no context".
+    index holds exactly that commit. Queries are embedded with the offline
+    HashingEmbedder, the same one the indexer uses.
     """
-    from .retrieval import PgvectorRetriever, VertexEmbedder
+    from .retrieval import HashingEmbedder, PgvectorRetriever
 
     sb = get_supabase()
     if sb is None:
@@ -2500,7 +2499,7 @@ def _default_retriever(scope):
         return None
     retriever = PgvectorRetriever(
         sb,
-        VertexEmbedder(),
+        HashingEmbedder(),
         org_id=rows[0]["org_id"],
         repository_id=scope.repository_id,
     )

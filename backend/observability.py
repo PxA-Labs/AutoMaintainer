@@ -189,8 +189,7 @@ METRIC_LABELS: dict[str, frozenset[str]] = {
     "http.client.request.duration": _HTTP_CLIENT_LABELS,
 }
 
-# Metrics added for Cloud Monitoring dashboards and alerts
-# (infra/terraform/monitoring.tf). Kept apart from METRIC_LABELS only so the
+# Metrics for dashboards and alerts (exported through Prometheus/OTLP). Kept apart from METRIC_LABELS only so the
 # existing catalogue test (test_metric_labels.py) and docs/OBSERVABILITY.md
 # can absorb them in a separate change; metric_views() and
 # all_metric_labels() treat both catalogues as one allowlist.
@@ -212,7 +211,7 @@ AGENT_MODES = frozenset({"autonomous", "targeted_issue", "code_review", "refacto
 # The terminal runs.status values, plus "timeout": a run stopped by the
 # Celery soft time limit is stored as "failed" (runs.status has no timeout
 # value) but recorded as "timeout", so it can be told apart and still counted
-# as a failure by the failure-rate alert (monitoring.tf).
+# as a failure by a failure-rate alert.
 RUN_OUTCOMES = frozenset({"completed", "failed", "cancelled", "timeout"})
 # events.AgentPhase values (not imported: this module must stay importable
 # without the engine).
@@ -363,100 +362,6 @@ def estimated_llm_cost_upper_bound_usd(model: str, tokens: int) -> Optional[floa
     return tokens * max(entry[k] for k in _PRICE_KEYS) / 1_000_000
 
 
-# --- Cloud Trace (#527) ---
-# OTEL_CLOUD_TRACE_ENABLED=true adds a span exporter that sends the traces
-# above to Google Cloud Trace, next to (not instead of) the console and OTLP
-# exporters. Off by default. The exporter authenticates with application
-# default credentials (on Cloud Run: the service's own service account, which
-# needs roles/cloudtrace.agent) and uses GOOGLE_CLOUD_PROJECT when set, else
-# the project those credentials belong to. Metrics have their own switch
-# (OTEL_CLOUD_MONITORING_ENABLED, below).
-CLOUD_TRACE_ENV = "OTEL_CLOUD_TRACE_ENABLED"
-_TRUTHY = frozenset({"1", "true", "yes", "on"})
-
-
-def cloud_trace_enabled() -> bool:
-    """True only when OTEL_CLOUD_TRACE_ENABLED is 1, true, yes or on."""
-    return os.getenv(CLOUD_TRACE_ENV, "").strip().lower() in _TRUTHY
-
-
-def _configure_cloud_trace(tracer_provider) -> bool:
-    """Add a batched Cloud Trace span exporter; never raises.
-
-    The exporter package is imported here, not at module import, so a missing
-    or broken package disables only this exporter and not the whole
-    OpenTelemetry setup (see test_observability_imports.py).
-    """
-    try:
-        from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
-
-        project_id = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
-        kwargs = {"project_id": project_id} if project_id else {}
-        tracer_provider.add_span_processor(
-            BatchSpanProcessor(CloudTraceSpanExporter(**kwargs))
-        )
-    except Exception as e:  # ImportError, or no application default credentials
-        logger.error(f"Failed to configure the Cloud Trace exporter: {e}")
-        return False
-    logger.info("Cloud Trace span exporter configured")
-    return True
-
-
-# --- Cloud Monitoring ---
-# OTEL_CLOUD_MONITORING_ENABLED=true adds a metric reader that sends the
-# metrics above to Google Cloud Monitoring every 60 s, next to Prometheus and
-# OTLP: in the API (init_observability) and, once celery_app calls
-# install_celery_worker_hooks, in each Celery worker process. Off by default.
-# Credentials and project as for Cloud Trace; the account needs
-# roles/monitoring.metricWriter. Each metric becomes the metric type
-# workload.googleapis.com/<name>, which infra/terraform/monitoring.tf alerts on.
-CLOUD_MONITORING_ENV = "OTEL_CLOUD_MONITORING_ENABLED"
-CLOUD_MONITORING_METRIC_PREFIX = "workload.googleapis.com"
-# Cloud Monitoring accepts one point per series every 5 s at most; 60 s keeps
-# the number of points written (billed past the free allotment) low.
-CLOUD_MONITORING_EXPORT_INTERVAL_MILLIS = 60_000
-
-
-def cloud_monitoring_enabled() -> bool:
-    """True only when OTEL_CLOUD_MONITORING_ENABLED is 1, true, yes or on."""
-    return os.getenv(CLOUD_MONITORING_ENV, "").strip().lower() in _TRUTHY
-
-
-def _cloud_monitoring_reader():
-    """A periodic reader exporting to Cloud Monitoring, or None; never raises.
-
-    The exporter is imported here, like the Cloud Trace one, so a missing
-    package or missing credentials disable only this reader (logged once:
-    init_observability runs once per process).
-
-    Each process must write its own series: several Cloud Run instances or
-    the worker's child processes writing one series would have their points
-    rejected. The SDK's random ``service.instance.id`` already maps to the
-    ``task_id`` of the ``generic_task`` monitored resource (``job`` is the
-    service name); ``add_unique_identifier`` adds an ``opentelemetry_id``
-    label as well, so this holds even if the resource changes. The price: a
-    restarted process starts new series, so alerts and charts sum across
-    them.
-    """
-    try:
-        from opentelemetry.exporter.cloud_monitoring import (
-            CloudMonitoringMetricsExporter,
-        )
-
-        project_id = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
-        kwargs = {"project_id": project_id} if project_id else {}
-        exporter = CloudMonitoringMetricsExporter(add_unique_identifier=True, **kwargs)
-        reader = PeriodicExportingMetricReader(
-            exporter,
-            export_interval_millis=CLOUD_MONITORING_EXPORT_INTERVAL_MILLIS,
-        )
-    except Exception as e:  # ImportError, or no application default credentials
-        logger.error(f"Failed to configure the Cloud Monitoring exporter: {e}")
-        return None
-    logger.info("Cloud Monitoring metric exporter configured")
-    return reader
-
-
 # Global state
 _tracer_provider = None
 _meter_provider = None
@@ -470,15 +375,8 @@ def init_observability(
     otlp_endpoint: Optional[str] = None,
     enable_console_export: bool = True,
     enable_prometheus: bool = True,
-    enable_cloud_trace: Optional[bool] = None,
-    enable_cloud_monitoring: Optional[bool] = None,
 ) -> None:
-    """
-    Initialize OpenTelemetry observability stack.
-
-    ``enable_cloud_trace`` defaults to the OTEL_CLOUD_TRACE_ENABLED switch,
-    ``enable_cloud_monitoring`` to OTEL_CLOUD_MONITORING_ENABLED.
-    """
+    """Initialize OpenTelemetry observability stack."""
     global _tracer_provider, _meter_provider, _initialized
 
     if not OPENTELEMETRY_AVAILABLE:
@@ -518,11 +416,6 @@ def init_observability(
             except Exception as e:
                 logger.error(f"Failed to configure OTLP trace exporter: {e}")
 
-        if enable_cloud_trace is None:
-            enable_cloud_trace = cloud_trace_enabled()
-        if enable_cloud_trace:
-            _configure_cloud_trace(_tracer_provider)
-
         trace.set_tracer_provider(_tracer_provider)
 
         # --- Metrics Setup ---
@@ -549,13 +442,6 @@ def init_observability(
                 logger.info(f"OTLP metric exporter configured: {otlp_endpoint}")
             except Exception as e:
                 logger.error(f"Failed to configure OTLP metric exporter: {e}")
-
-        if enable_cloud_monitoring is None:
-            enable_cloud_monitoring = cloud_monitoring_enabled()
-        if enable_cloud_monitoring:
-            cloud_reader = _cloud_monitoring_reader()
-            if cloud_reader is not None:
-                readers.append(cloud_reader)
 
         if readers:
             _meter_provider = MeterProvider(
@@ -743,8 +629,7 @@ create_custom_metrics()
 # install_celery_worker_hooks() once at import. Each prefork child process
 # then sets up its own providers after the fork (a reader's export thread
 # does not survive a fork) and flushes them when it exits. The hooks use
-# worker_process_init, which only the prefork pool (the default, and what
-# the GCP worker runs) sends; a solo or thread pool exports no metrics.
+# worker_process_init, which only the prefork pool (the default) sends; a solo or thread pool exports no metrics.
 _WORKER_INIT_UID = "automaintainer.observability.worker_process_init"
 _WORKER_SHUTDOWN_UID = "automaintainer.observability.worker_process_shutdown"
 
@@ -757,7 +642,7 @@ def register_worker_heartbeat(meter=None):
     """Report celery_worker_heartbeat = 1 at every export of this process.
 
     The series is absent when no worker process runs, which is what the
-    "worker heartbeat absent" alert in monitoring.tf watches.
+    "worker heartbeat absent" alert watches.
     """
     if not OPENTELEMETRY_AVAILABLE or metrics is None:
         return None
@@ -777,8 +662,8 @@ def init_worker_observability() -> None:
     """init_observability for a Celery worker process, plus its heartbeat.
 
     No Prometheus reader (a worker serves no /metrics endpoint) and no
-    console span exporter; OTLP, Cloud Trace and Cloud Monitoring follow the
-    same environment switches as the API.
+    console span exporter; OTLP follows the same environment switch as the
+    API.
     """
     init_observability(
         service_name="automaintainer-worker",

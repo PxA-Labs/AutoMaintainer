@@ -8,31 +8,29 @@ PM sees them in its prompt, and the ADK Reviewer can search them with its
 **Off by default.** Indexing and retrieval each have their own switch, and
 both are off unless configured ([Configuration](#configuration)). With
 retrieval off, the PM prompt and the Reviewer's behaviour are byte-for-byte
-what they were before retrieval existed. On Google Cloud, one Terraform
-switch, `rag_enabled` (default `false`), turns both on
-([Owner steps](#owner-steps)).
+what they were before retrieval existed ([Owner steps](#owner-steps)).
 
-**Data leaves the deployment when it is on.** The Vertex AI embedder sends
-repository code to Google Cloud. Read [Data egress](#data-egress) before
-enabling it.
+**Embeddings are lexical and offline.** The `HashingEmbedder` computes
+vectors in the worker from the identifiers and words of the text: no network
+call, no credentials, no cost. It is not a semantic model, so it finds code
+that shares names with the issue, not code that is only related in meaning
+([Embedding](#embedding)).
 
 | Piece | Where |
 | --- | --- |
 | Table, index, RLS, search function | `supabase/migrations/20261118120000_code_chunks_pgvector.sql` |
 | Chunks follow their repository's org | `supabase/migrations/20261118183000_code_chunks_org_transfer.sql` |
-| Chunker, embedders, retrievers, prompt formatting | `backend/automaintainer/_runtime/retrieval.py` |
+| Chunker, embedder, retrievers, prompt formatting | `backend/automaintainer/_runtime/retrieval.py` |
 | PM prompt wiring, retriever resolution | `backend/automaintainer/_runtime/agents.py` (`retrieved_context`, `resolve_retriever`) |
 | Engine injection | `backend/automaintainer/engine.py`, `backend/automaintainer/context.py` |
 | Reviewer `search_code` over the index | `backend/automaintainer/_specialists/tools.py`, `reviewer_adk.py` |
 | Indexing task and its trigger (Celery, `maintenance` queue) | `backend/rag_tasks.py` |
-| Terraform switch | `infra/terraform/variables.tf` (`rag_enabled`, `rag_location`), `main.tf`, `iam.tf` |
 | Offline recall evaluation | `backend/evals/rag_recall.py` |
 | Tests | `backend/tests/rag/`, `backend/tests/rls/test_code_chunks_rls.py`, `backend/tests/redteam/test_retrieved_text_injection.py`, `backend/tests/specialists/test_search_code_*.py`, `backend/tests/concurrency/test_concurrency_rag_retriever.py`, `backend/evals/tests/test_rag_recall.py` |
 
-The embedders depend on `google-genai`, which comes with the optional `rag`
-extra (`uv sync --extra rag`). The `Test with the adk and rag extras` job in
-`.github/workflows/ci-backend.yml` installs that extra and fails if any of
-the `tests/rag` tests skip.
+Retrieval needs no optional extra. The `Test with the adk extra` job in
+`.github/workflows/ci-backend.yml` runs `tests/rag` and fails if any of them
+skip.
 
 ## What is indexed and how
 
@@ -52,8 +50,8 @@ It skips:
   entries of `change_limits.DEFAULT_DENYLIST`), SSH private keys
   (`id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`), keystores (`*.p12`,
   `*.pfx`, `*.jks`, `*.keystore`), `.npmrc`, `.pypirc`, `.netrc` and
-  `.git-credentials`. These are never sent to Vertex AI or stored in
-  `code_chunks`. This is a name list, not secret scanning: a token committed
+  `.git-credentials`. These are never stored in `code_chunks` or put in a
+  prompt. This is a name list, not secret scanning: a token committed
   inside ordinary source is still indexed.
 
 How files are split:
@@ -77,17 +75,19 @@ How files are split:
 
 ### Embedding
 
-`VertexEmbedder` calls Vertex AI `text-embedding-005` (768 dimensions)
-through `google-genai`. Documents use task type `RETRIEVAL_DOCUMENT` and
-queries `CODE_RETRIEVAL_QUERY`. Requests are batched
-(`RAG_EMBEDDING_BATCH_SIZE`, default 16, at most 250). Transient failures
-(HTTP 408, 429, 500, 502, 503, 504 and connection errors) are retried up to 5
-times with exponential backoff (1 s, 2 s, 4 s and so on, capped at 30 s).
-The embedded text is the path, the symbol and the code; `content_sha` is the
-SHA-256 of exactly that text.
+`HashingEmbedder` embeds both the chunks (at indexing) and the queries. It
+is deterministic and offline: each identifier or word token is hashed to one
+of 768 positions with a sign, weighted by 1 + log(count), and the vector is
+L2-normalised. The embedded text is the path, the symbol and the code;
+`content_sha` is the SHA-256 of exactly that text.
 
-`HashingEmbedder` is a deterministic, offline, lexical baseline that also
-produces 768-dimensional vectors. Tests and the offline evaluation use it.
+It is a lexical bag of identifiers, not a semantic model. Two texts are close
+when they share names or words, so an issue that names the function or file
+finds it, while an issue that describes the behaviour in other words often
+does not. Expect lower recall than a semantic code-embedding model on real
+repositories. A local semantic embedder that also produces 768-dimensional
+vectors (the column width) is a possible follow-up; any other `Embedder` must
+match that width, and the index must be rebuilt when the embedder changes.
 
 ### Storage and search
 
@@ -170,7 +170,7 @@ either case, and is stored lower-case. The task does nothing unless
   released by compare-and-delete) and retries every 60 s, up to 30 times,
   while another run holds it. This lock is separate from the agent-run lock,
   so indexing and agent runs never block each other.
-- **Cost guard.** A repository with more than `RAG_MAX_CHUNKS` chunks
+- **Size guard.** A repository with more than `RAG_MAX_CHUNKS` chunks
   (default 20000) is skipped, not partly indexed. The variable is read at
   indexing time; a value that is not a positive integer falls back to the
   default with a warning.
@@ -219,7 +219,7 @@ and is never cached in a module global. It returns, in order of preference:
    their own factory (`tests/concurrency/test_concurrency_rag_retriever.py`).
 2. **The default.** A `PgvectorRetriever` over `get_supabase()` (inside an
    engine, the engine's own client; an engine without a database gets none)
-   with the `VertexEmbedder`. The org is read from the `repositories` row,
+   with the `HashingEmbedder`. The org is read from the `repositories` row,
    never taken from the run. With a `commit_sha`, the retriever is returned
    only when the index holds exactly that commit.
 
@@ -284,53 +284,31 @@ every `merge_decisions` row is the same as without retrieval.
 | `RAG_INDEXING_ENABLED` | unset (off) | Turns on the indexing task and its run-start trigger. Accepts `1`, `true`, `yes`, `on`. |
 | `RAG_RETRIEVAL_ENABLED` | unset (off) | Retrieved code in the PM prompt and the ADK Reviewer's `search_code`. Engine field: `rag_retrieval_enabled`. Accepts `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`; `AutoMaintainerConfig.from_env` refuses anything else, and the runtime logs it and stays off. |
 | `RAG_TOP_K` | `8` | Chunks per query, 1 to 50 (the RPC's bound). Engine field: `rag_top_k`. |
-| `GOOGLE_CLOUD_PROJECT` | none | Project billed for embeddings. Required for Vertex AI. |
-| `GOOGLE_CLOUD_LOCATION` | `us-central1` | Vertex AI region the code is sent to. |
-| `RAG_EMBEDDING_MODEL` | `text-embedding-005` | Must return 768 dimensions (the column width). |
-| `RAG_EMBEDDING_BATCH_SIZE` | `16` | Inputs per Vertex AI request. Values outside 1 to 250 are clamped to that range; a value that is not an integer raises `ValueError` when the embedder is built, which ends an indexing task and turns retrieval off for that query (logged). |
-| `RAG_MAX_CHUNKS` | `20000` | Per-repository cost guard for indexing. |
+| `RAG_MAX_CHUNKS` | `20000` | Per-repository size guard for indexing. |
 
-Credentials are application default credentials. The service account that
-embeds needs `roles/aiplatform.user`.
+The embedder needs no credentials and no setting.
 
 ## Data egress
 
-With the Vertex AI embedder in use, the target repository's code leaves the
-deployment:
+Embedding sends nothing out of the deployment: the `HashingEmbedder` runs in
+the worker. With retrieval on, repository code still goes to two places:
 
-- Every chunk (its path, symbol name and source text) is sent to Vertex AI in
-  `GOOGLE_CLOUD_LOCATION` of `GOOGLE_CLOUD_PROJECT` when it is indexed.
-- At query time, the PM's query (issue text, capped at 2000 characters) is
-  sent from the agent workers when `RAG_RETRIEVAL_ENABLED` is on.
-- With the ADK Reviewer, each `search_code` query the model writes (at most
-  200 characters) is also sent, when the index holds the PR head commit.
-  The model writes that query after reading the diff, so it can contain
-  text from the change under review.
-- The chunks are also stored in Supabase (`code_chunks.content`), next to the
+- The chunks are stored in Supabase (`code_chunks.content`), next to the
   embeddings, readable by members of the repository's organization.
-
-Before turning indexing on for a repository, the owner must be allowed to
-send that code to Google Cloud in that region. Check Google's terms for
-Vertex AI in the project's own agreement, including whether inputs may be
-used for training. The `HashingEmbedder` sends nothing anywhere, but it is a
-lexical baseline, not a semantic model.
+- Retrieved chunks are part of the PM prompt, and of the ADK Reviewer's
+  `search_code` results, so they reach the LLM provider (Groq by default)
+  like the rest of the prompt.
 
 ## Cost
 
-Embedding cost is approximately the number of characters embedded multiplied
-by Vertex AI's price per character for the model. This document does not
-quote a price; check the current Vertex AI pricing page before enabling
-indexing.
-
-Bounds that follow from the code:
+Embedding has no per-call cost; it uses the worker's CPU. Bounds that follow
+from the code:
 
 - A chunk is at most 6000 characters of code plus its path and symbol, and
-  `RAG_MAX_CHUNKS` (default 20000) caps the chunks per repository, so a full
-  index of one repository embeds at most about 120 million characters at the
-  defaults. Typical chunks are much shorter than the cap.
+  `RAG_MAX_CHUNKS` (default 20000) caps the chunks per repository.
 - Re-indexing a commit embeds only chunks whose `content_sha` is new.
-- Each PM query embeds at most 2000 characters. The Reviewer embeds a query
-  only when the index holds the PR head commit.
+- Retrieved chunks add up to 12000 characters to each PM prompt, which the
+  LLM provider bills as prompt tokens.
 
 Storage: each row holds 768 floats (about 3 kB) plus the HNSW index, in the
 Supabase database.
@@ -348,8 +326,8 @@ For each task:
 - the baseline is the recall of drawing k chunks at random from the same
   snapshot.
 
-Options: `--k` (default 5), `--embedder hashing|vertex` (default
-`hashing`), `--tasks` (comma-separated task ids, or `all`, the default),
+Options: `--k` (default 5), `--embedder hashing` (the only value and the
+default), `--tasks` (comma-separated task ids, or `all`, the default),
 `--tasks-dir` (default: the Implementer task set in `backend/evals/tasks`)
 and `--out FILE` (write the JSON report).
 
@@ -378,9 +356,10 @@ How to read them:
 - **The gold is always a function,** so the benchmark sees the cost of gap
   chunks (import blocks share many identifiers with issue texts) but not
   their benefit on questions about module-level code.
-- **These are not Vertex AI numbers.** The tests in
-  `evals/tests/test_rag_recall.py` check how recall is computed, not these
-  values.
+- **They say nothing about a semantic model.** On real repositories, where
+  issues rarely name the code they concern, the lexical embedder is expected
+  to do worse. The tests in `evals/tests/test_rag_recall.py` check how recall
+  is computed, not these values.
 
 The end-to-end evaluation does not enable retrieval, so its baseline is a
 retrieval-off baseline. Whether a model decides better with the retrieved
@@ -390,53 +369,26 @@ open in #526.
 
 ## Owner steps
 
-These steps need credentials or cost money; the code does not perform them.
+The code does not perform these steps.
 
-1. **Measure Vertex AI recall** before enabling indexing or retrieval. This
-   sends the 24 snapshots' code to Google and is billed:
-
-   ```bash
-   cd backend
-   uv sync --frozen --extra server --extra rag --group dev
-   gcloud auth application-default login     # or a service account
-   GOOGLE_CLOUD_PROJECT=<project> GOOGLE_CLOUD_LOCATION=us-central1 \
-       uv run --frozen python -m evals.rag_recall --embedder vertex --k 5 \
-       --out rag_recall_vertex.json
-   ```
-
-   Report the Vertex AI numbers next to the hashing baseline above.
-2. **Apply the migrations** (`supabase db push` or
+1. **Apply the migrations** (`supabase db push` or
    `uv run --project backend --extra server python scripts/db-migrate up`), including both `code_chunks` migrations.
    See [DEPLOYMENT.md, Database](DEPLOYMENT.md#database).
-3. **Build the worker image with the `rag` extra.** The `Dockerfile`'s
-   `EXTRAS` build argument chooses the extras (default `server`), for example
-   `docker build --build-arg EXTRAS=server,rag .`. Without the extra,
-   `google-genai` is missing and the first embedding call fails with
-   `ImportError` once indexing is enabled.
-4. **Turn it on.**
-   - **On Google Cloud (`infra/terraform`):** set `rag_enabled = true` (and
-     `rag_location` if not `us-central1`), apply, set the repository variable
-     `IMAGE_EXTRAS` to `server,rag`, deploy and reset the worker VM. The
-     switch enables the Vertex AI API, grants the worker's service account
-     `roles/aiplatform.user` (the API service gets no Vertex AI role, because
-     it never embeds) and sets `RAG_INDEXING_ENABLED=true`,
-     `RAG_RETRIEVAL_ENABLED=true` and `GOOGLE_CLOUD_LOCATION`.
-     `GOOGLE_CLOUD_PROJECT` is always set. `app_env` refuses these three
-     names. The full procedure, log lines to check and how to turn it off are
-     in [DEPLOYMENT.md, Code retrieval (RAG)](DEPLOYMENT.md#code-retrieval-rag).
-   - **Elsewhere:** grant the runtime service account
-     `roles/aiplatform.user` and set `GOOGLE_CLOUD_PROJECT`. Set
-     `RAG_INDEXING_ENABLED=true` on the maintenance worker and on the agent
-     workers (their run starts trigger indexing). Set
-     `RAG_RETRIEVAL_ENABLED=true` on the agent workers once the index is
-     populated. Every worker that embeds needs the `rag` extra and the role;
-     without them every query fails, is logged, and the prompts stay as with
-     retrieval off.
+2. **Delete chunks embedded by an earlier embedder,** if `code_chunks`
+   already holds rows from a version that embedded with Vertex AI. Indexing
+   reuses the stored embedding of a chunk whose `content_sha` is unchanged,
+   so those vectors would stay mixed with hashing queries. Delete the rows
+   once; the next run of each repository indexes it again.
+3. **Turn it on.** Set `RAG_INDEXING_ENABLED=true` on the maintenance worker
+   and on the agent workers (their run starts trigger indexing). Set
+   `RAG_RETRIEVAL_ENABLED=true` on the agent workers once the index is
+   populated. A failed query is logged, and the prompts stay as with
+   retrieval off. The log lines to check and how to turn it off are in
+   [DEPLOYMENT.md, Code retrieval (RAG)](DEPLOYMENT.md#code-retrieval-rag).
 
-On Google Cloud the one switch turns indexing and retrieval on together.
-Until a repository is indexed its PM prompts get no context, but each PM
-query is still embedded with Vertex AI. The Reviewer checks the indexed
-commit first and does not embed when it does not match.
+Until a repository is indexed its PM prompts get no context. The Reviewer
+checks the indexed commit first and does not query the index when it does
+not match.
 
 ## Known limitations
 

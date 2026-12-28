@@ -17,7 +17,6 @@ instead of repeating them:
 | Metric catalogue and label rules | [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md) |
 | Evaluation harnesses | [docs/EVALS.md](./docs/EVALS.md) |
 | ADK specialist agents (design and status) | [docs/design/adk-specialist-agents.md](./docs/design/adk-specialist-agents.md) |
-| Google Cloud resources (Terraform) | [infra/terraform/README.md](./infra/terraform/README.md) |
 
 ## Contents
 
@@ -57,8 +56,7 @@ flowchart LR
     supabase[("Supabase<br/>Postgres with RLS,<br/>Auth, Realtime")]
     github["GitHub<br/>App installations, REST API"]
     groq["Groq LLM API"]
-    sandbox["Sandbox backend<br/>docker or cloud_run_job"]
-    vertex["Vertex AI embeddings<br/>(opt-in)"]
+    sandbox["Sandbox backend<br/>docker"]
 
     browser -- "REST + bearer token" --> api
     browser -- "terminal WebSocket (opt-in)" --> api
@@ -79,10 +77,8 @@ flowchart LR
     worker -- "clone and fetch" --> ws
     worker -- "analyze, index, mcp" --> gitnexus
     worker -- "repository tests" --> sandbox
-    worker -. "query embeddings" .-> vertex
     maint -- "stale runs, webhook events,<br/>repository sync, code index" --> supabase
     maint --> github
-    maint -. "chunk embeddings" .-> vertex
 ```
 
 | Component | Code | Role |
@@ -121,15 +117,13 @@ describes each one:
 - **Render** (`render.yaml`): one service runs the API and the `agent_runs`
   worker in one container; a second runs the `maintenance,github_sync` worker
   with the embedded beat.
-- **Google Cloud** (`infra/terraform/`): the API on Cloud Run; one Compute
-  Engine VM runs `celery worker -B` on all queues
-  (`agent_runs,maintenance,github_sync,default`) with Redis on the VM or on
-  Memorystore; verification runs in a Cloud Run job.
+- **Single container** (`docker run`): the API alone, or the API and an
+  `agent_runs` worker with `automaintainer-api-and-worker`, on an external
+  Redis.
 
 The API and every `agent_runs` worker must share the workspace directory
 (`AUTOMAINTAINER_WORKSPACE_DIR`): the worker clones repositories there and the
-IDE routes read them back. The Google Cloud deployment does not meet this
-invariant, so its IDE routes answer `404`. See
+IDE routes read them back. See
 [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md#topology).
 
 ## Run lifecycle
@@ -620,9 +614,7 @@ caches.
 - **Not per engine yet** (still read from the host process inside an engine
   run): the runners' `dry_run`; `GITHUB_APP_SLUG` (the slug fallback when
   `GET /app` fails); `ENVIRONMENT` (`verification._is_production`);
-  `VERIFY_PYTHON`; `VERIFY_MAX_OUTPUT_BYTES`; the short sandbox alias
-  `cloud_run_job` (only `SANDBOX_BACKEND` knows it; `sandbox_backend` takes
-  the full `package.module:factory` form); the host environment copied into
+  `VERIFY_PYTHON`; `VERIFY_MAX_OUTPUT_BYTES`; the host environment copied into
   test processes (`verification._ENV_ALLOWLIST`) and into git subprocesses;
   and logging and warnings setup, which is process-global by nature.
 
@@ -659,8 +651,7 @@ it on `sdk-v*.*.*` tags, and does nothing until the repository variable
 - **Layout.** The wheel contains only the `automaintainer` package
   (`[tool.hatch.build.targets.wheel] packages = ["automaintainer"]`):
   - `automaintainer/config.py`, `context.py`, `engine.py`: the public engine;
-  - `automaintainer/runners/`: `base`, `local`, `sandbox`, `docker_sandbox`,
-    `cloud_run_job_sandbox`;
+  - `automaintainer/runners/`: `base`, `local`, `sandbox`, `docker_sandbox`;
   - `automaintainer/_runtime/` (private): `agents`, `ast_indexer`,
     `change_limits`, `events`, `github_app`, `merge_audit`, `merge_policy`,
     `rate_limiter`, `redis_locks`, `retrieval`, `trust`, `verification`,
@@ -682,15 +673,14 @@ it on `sdk-v*.*.*` tags, and does nothing until the repository variable
   langchain-groq, PyGithub, Supabase, Redis, tree-sitter, MCP, PyJWT, and
   FastAPI, because `workspace` raises `fastapi.HTTPException`). Optional
   extras: `server` (uvicorn, Celery, OpenTelemetry and its exporters, and the
-  other server-only packages), `adk` (`google-adk`, `litellm`) and `rag`
-  (`google-genai`). The image, CI and `scripts/export-backend-requirements.sh`
+  other server-only packages) and `adk` (`google-adk`, `litellm`). The image, CI and `scripts/export-backend-requirements.sh`
   install `server`; the Dockerfile's `EXTRAS` build argument adds more.
   `[tool.uv] package = false` stays: `uv sync` manages the server's
   environment and does not install the project.
 - **CI.** In `.github/workflows/ci-backend.yml`, the `sdk-wheel` job builds
   the wheel, installs it in a fresh venv with no extras and imports the
   engine outside the source tree. The `test-extras` job installs the `adk`
-  and `rag` extras and runs `tests/specialists`,
+  extra and runs `tests/specialists`,
   `tests/concurrency/test_concurrency_adk_reviewer.py`, `tests/rag` and
   `tests/redteam`, failing if any of those tests is skipped.
 
@@ -740,8 +730,8 @@ Google's Agent Development Kit. It is **off by default**:
 - **Tracing and accounting.** Each review is a `specialist.reviewer` span
   with `specialist.tool` children, from the OpenTelemetry API's global tracer,
   and one `TelemetryEvent` for its tokens.
-- **Transport.** It calls the provider through ADK (LiteLLM for Groq, or the
-  Gemini client), not through an engine's injected `llm` transport. A host
+- **Transport.** It calls the provider through ADK (its LiteLLM wrapper, on Groq
+  by default), not through an engine's injected `llm` transport. A host
   that injects a transport, including the evaluation harness's recording
   and replay, does not see these calls, so ADK reviews can only be
   evaluated live.
@@ -770,9 +760,9 @@ Source: `backend/automaintainer/_runtime/retrieval.py`, `backend/rag_tasks.py`,
   credentials (`.env*`, `*.pem`, `*.key`, SSH keys, keystores, `.npmrc`,
   `.pypirc`, `.netrc`, `.git-credentials`) are never chunked. This is a name
   list, not secret scanning.
-- **Embedders.** `VertexEmbedder` calls Vertex AI `text-embedding-005`
-  through the `rag` extra; `HashingEmbedder` is an offline embedder for tests
-  and the recall eval.
+- **Embedder.** `HashingEmbedder` embeds chunks and queries offline (a
+  hashed bag of identifiers, 768 dimensions; no network, credentials or
+  cost). It is lexical, not semantic.
 - **Retrievers.** `PgvectorRetriever` calls `match_code_chunks` over
   PostgREST; `InMemoryRetriever` ranks in Python. `format_untrusted_chunks`
   wraps each chunk in an `<untrusted-data>` block.
@@ -802,11 +792,6 @@ Source: `backend/automaintainer/_runtime/retrieval.py`, `backend/rag_tasks.py`,
   `ON UPDATE CASCADE ON DELETE CASCADE` keeps each chunk's organization equal
   to its repository's, so chunks follow a repository that moves.
 
-With `rag_enabled = true`, Terraform sets `RAG_INDEXING_ENABLED` and
-`RAG_RETRIEVAL_ENABLED` together, and repository code is sent to Vertex AI
-in `rag_location` (see
-[docs/RAG.md, Data egress](./docs/RAG.md#data-egress)).
-
 ## Verification and sandbox backends
 
 Source: `backend/automaintainer/_runtime/verification.py`,
@@ -830,20 +815,12 @@ named by `SANDBOX_BACKEND` (the `SandboxRunner` adapter; an engine uses its
 | Backend | Selected with | Where it runs |
 | --- | --- | --- |
 | Docker | `SANDBOX_BACKEND=automaintainer.runners.docker_sandbox:create` | A fresh, ephemeral container per command, started through the `docker` CLI. See [Docker sandbox backend](./docs/VERIFICATION.md#docker-sandbox-backend). |
-| Cloud Run job | `SANDBOX_BACKEND=cloud_run_job` (short for `automaintainer.runners.cloud_run_job_sandbox:create`) | One execution of a Cloud Run job per command. The working copy and the result move through a per-run bucket with signed URLs; the job's service account has no role, and its network has no route to the internet. See [Cloud Run Jobs sandbox backend](./docs/VERIFICATION.md#cloud-run-jobs-sandbox-backend). |
-| Local host | `VERIFY_ALLOW_LOCAL=true` (engine: `runner_type="local"`) | The API or worker host itself. Refused in every environment unless explicitly enabled, and Terraform refuses `VERIFY_ALLOW_LOCAL` in `app_env`. |
+| Local host | `VERIFY_ALLOW_LOCAL=true` (engine: `runner_type="local"`) | The API or worker host itself. Refused in every environment unless explicitly enabled. |
 
 A set but unusable `SANDBOX_BACKEND` raises an error instead of falling back
-to the host. Defaults by deployment:
-
-- Docker Compose and Render set no `SANDBOX_BACKEND`, so verification reports
-  an error and `MERGE_POLICY=ci` never merges until the operator configures a
-  backend.
-- The Google Cloud worker VM sets `SANDBOX_BACKEND=cloud_run_job` and the
-  `CLOUD_RUN_SANDBOX_*` variables (`infra/terraform/modules/worker/main.tf`);
-  `infra/terraform/sandbox.tf` creates the job, its network and the bucket.
-  The owner smoke test of this backend has not been run yet (see
-  [docs/DEPLOYMENT.md, Sandboxed verification](./docs/DEPLOYMENT.md#sandboxed-verification)).
+to the host. Docker Compose and Render set no `SANDBOX_BACKEND`, so
+verification reports an error and `MERGE_POLICY=ci` never merges until the
+operator configures a backend.
 
 `LocalRunner` (no shell, scrubbed environment, timeouts) is not used by the
 agent pipeline.
@@ -857,14 +834,9 @@ labels, and where each is recorded) is in
 
 - **Tracing.** OpenTelemetry with FastAPI, HTTPX, requests and Redis
   instrumentation. Spans go to the console outside production, to OTLP when
-  `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and to Cloud Trace when
-  `OTEL_CLOUD_TRACE_ENABLED` is true. On Google Cloud, Terraform sets the
-  Cloud Trace switch on the API service only (`cloud_trace_enabled`, default
-  `false`).
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - **Metrics.** An OpenTelemetry meter with a Prometheus reader in the API,
-  an OTLP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and a Cloud
-  Monitoring exporter (every 60 s) when `OTEL_CLOUD_MONITORING_ENABLED` is
-  true. The API does not serve a `/metrics` HTTP endpoint. Metrics are
+  and an OTLP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. The API does not serve a `/metrics` HTTP endpoint. Metrics are
   recorded on the server side only:
   - `tasks._execute_agent_run` records `agent_runs_total` and
     `agent_run_duration_seconds` once per run that held the repository lock,
@@ -881,12 +853,6 @@ labels, and where each is recorded) is in
   The engine package never imports `observability`; SDK users bring their own
   telemetry. Several catalogued metrics have no caller yet (listed in
   [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md#where-the-metrics-are-recorded)).
-- **Alerts.** `infra/terraform/monitoring.tf` defines a dashboard and alert
-  policies. The Cloud Run 5xx alert works on its own; the four alerts on the
-  application's metrics are behind `monitoring_app_alerts_enabled` (default
-  `false`), because Cloud Monitoring refuses a policy on a metric type that
-  has never been written. Turn on `cloud_monitoring_enabled` first (see
-  [docs/DEPLOYMENT.md, Metrics and alerts](./docs/DEPLOYMENT.md#metrics-and-alerts)).
 - **Logs.** Standard `logging` with `trace_id` and `span_id` added to every
   record. The format is plain text, not JSON.
 - **Health.** `/healthz` (liveness, no external calls), `/healthz/supabase`
@@ -1088,26 +1054,22 @@ in the linked document.
 | GitHub credentials | Installation tokens per repository; never written to `.git/config` or argv; bound per run in a `ContextVar` ([GitHub authentication](#github-authentication)). |
 | Verification | Untrusted test commands run only in a sandbox backend; host execution needs an explicit opt-in ([Verification and sandbox backends](#verification-and-sandbox-backends), [docs/VERIFICATION.md, Security model](./docs/VERIFICATION.md#security-model)). |
 | ADK Reviewer | Read-only tools confined to a checkout at the PR head; fixed budgets; every failure is a rejection ([Specialists](#specialists)). |
-| Code retrieval | Org-scoped RLS and an org-filtered search function; credential-named files never indexed; retrieved chunks are untrusted data; code is sent to Vertex AI only when enabled ([docs/RAG.md, Schema and row-level security](./docs/RAG.md#schema-and-row-level-security)). |
+| Code retrieval | Org-scoped RLS and an org-filtered search function; credential-named files never indexed; retrieved chunks are untrusted data; embeddings are computed offline ([docs/RAG.md, Schema and row-level security](./docs/RAG.md#schema-and-row-level-security)). |
 | Database | RLS on every table; the backend's service-role key bypasses it, so routes filter by `org_id` ([Data model (Supabase)](#data-model-supabase)). |
-| Redis | JSON-only Celery messages; on Google Cloud, a password from Secret Manager (`redis_auth_enabled`, default `true`) but no TLS ([docs/DEPLOYMENT.md, Option D](./docs/DEPLOYMENT.md#option-d-google-cloud-terraform)). |
+| Redis | JSON-only Celery messages; not exposed outside the deployment's private network ([docs/DEPLOYMENT.md, Security checklist](./docs/DEPLOYMENT.md#security-checklist)). |
 | Web IDE and terminal | IDE writes never reach the default or a protected branch; per-user views; the terminal is off by default and is not a sandbox ([Web IDE, inline assist and terminal](#web-ide-inline-assist-and-terminal)). |
 
 ## Defaults and opt-in features
 
-The features added for the ADK Reviewer, code retrieval and Cloud Monitoring
-ship switched off. A deployment that changes nothing behaves as before.
+The features added for the ADK Reviewer and code retrieval ship switched
+off. A deployment that changes nothing behaves as before.
 
 | Feature | Switch | Default |
 | --- | --- | --- |
 | ADK Reviewer | `REVIEWER_BACKEND` (engine: `reviewer_backend`) | `langgraph` |
 | Retrieved code in the PM prompt and `search_code` | `RAG_RETRIEVAL_ENABLED` (engine: `rag_retrieval_enabled`) | off |
 | Code indexing on run start | `RAG_INDEXING_ENABLED` | off |
-| Both RAG switches and Vertex AI on Google Cloud | Terraform `rag_enabled` | `false` |
-| Cloud Trace span export | `OTEL_CLOUD_TRACE_ENABLED` (Terraform `cloud_trace_enabled`) | off |
-| Cloud Monitoring metric export | `OTEL_CLOUD_MONITORING_ENABLED` (Terraform `cloud_monitoring_enabled`) | off |
-| Alerts on application metrics | Terraform `monitoring_app_alerts_enabled` | `false` |
-| Sandbox backend | `SANDBOX_BACKEND` | unset; the Google Cloud worker sets `cloud_run_job` |
+| Sandbox backend | `SANDBOX_BACKEND` | unset |
 | Tests on the host | `VERIFY_ALLOW_LOCAL` | off |
 | Merging | `MERGE_POLICY` | `human` |
 | Run on a labelled issue | `AUTOMAINTAINER_TRIGGER_LABEL` | unset (off) |
@@ -1118,19 +1080,12 @@ ship switched off. A deployment that changes nothing behaves as before.
 
 Some steps cannot be done in code: they need credentials, a live project, or
 they cost money. The order and the commands are in
-[docs/DEPLOYMENT.md, Option D](./docs/DEPLOYMENT.md#option-d-google-cloud-terraform),
+[docs/DEPLOYMENT.md, Optional features](./docs/DEPLOYMENT.md#optional-features),
 [docs/RAG.md, Owner steps](./docs/RAG.md#owner-steps)
 and issue #532. As of this writing, none of the following has been run:
 
-- the first `terraform apply`, the secret values (including `redis-url`) and
-  the repository variables for `deploy-gcp.yml`;
-- the Cloud Run sandbox smoke test (start latency, and isolation from the
-  metadata server, the worker, Redis and the internet);
 - the first live end-to-end evaluation;
 - the ADK spike against Groq and the live Reviewer comparison;
-- the Vertex AI recall check before enabling `RAG_INDEXING_ENABLED` or
-  `RAG_RETRIEVAL_ENABLED`;
-- enabling Cloud Monitoring, then the application alerts;
 - configuring PyPI trusted publishing before setting `SDK_PUBLISH_ENABLED`.
 
 ## Eval harness
@@ -1159,8 +1114,9 @@ committed fixture cassettes measures the harness, not a model.
 - The ADK Reviewer has not been validated against a live model; keep
   `REVIEWER_BACKEND=langgraph` until the comparison in the design note is
   done.
-- Code retrieval has not been run against Vertex AI; recall is measured only
-  with the offline hashing embedder.
+- Code retrieval uses the lexical `HashingEmbedder`, so it finds code that
+  shares identifiers or words with the issue, not code that is only related
+  in meaning.
 - The ADK Reviewer reserves a fixed token estimate from the rate limiter and
   does not report its real usage back, so it can exceed a key's per-minute
   budget.
@@ -1170,12 +1126,7 @@ committed fixture cassettes measures the harness, not a model.
 - The ADK Reviewer's `read_file` and ripgrep do not apply the chunker's
   credential-name list, so a credential file committed in a PR can reach the
   model provider through the Reviewer even though indexing skips it.
-- On Google Cloud, the API and the worker do not share clones, so the IDE
-  routes answer `404` (epic #418).
-- On Google Cloud, every Celery queue, beat and (by default) Redis run on one
-  VM in one zone, with no autohealing; see
-  [docs/DEPLOYMENT.md, Limitations](./docs/DEPLOYMENT.md#limitations).
-- Redis traffic is not encrypted inside the VPC.
+- Redis traffic is not encrypted unless `REDIS_URL` uses `rediss://`.
 - Several catalogued metrics have no caller yet (see
   [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md#where-the-metrics-are-recorded)).
 

@@ -111,21 +111,14 @@ EXTRA_TEST_PATHS = (
 
 
 def _extras_job():
-    matches = [
-        job
-        for job in _jobs().values()
-        if "--extra adk" in _commands(job) and "--extra rag" in _commands(job)
-    ]
-    assert len(matches) == 1, "expected one CI job that installs adk and rag"
+    matches = [job for job in _jobs().values() if "--extra adk" in _commands(job)]
+    assert len(matches) == 1, "expected one CI job that installs the adk extra"
     return matches[0]
 
 
-def test_a_ci_job_installs_the_adk_and_rag_extras_from_the_lock():
+def test_a_ci_job_installs_the_adk_extra_from_the_lock():
     commands = _commands(_extras_job())
-    assert (
-        "uv sync --frozen --extra server --extra adk --extra rag --group dev"
-        in commands
-    )
+    assert "uv sync --frozen --extra server --extra adk --group dev" in commands
 
 
 def test_the_extras_job_runs_the_otherwise_skipped_tests():

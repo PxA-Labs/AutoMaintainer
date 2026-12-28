@@ -1,6 +1,6 @@
 """The alerting metrics are recorded by the server, end to end (#527).
 
-monitoring.tf alerts on agent_runs_total (failure rate),
+Alerts watch agent_runs_total (failure rate),
 agent_run_duration_seconds (p95), llm_estimated_cost_usd_total (cost per day)
 and celery_worker_heartbeat. These tests run a fake agent run through the
 real Celery task body (tasks._execute_agent_run) with an in-memory metric

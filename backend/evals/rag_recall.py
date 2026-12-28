@@ -4,9 +4,6 @@ Usage (from backend/)::
 
     python -m evals.rag_recall                      # HashingEmbedder, k=5
     python -m evals.rag_recall --k 10 --out rag_recall.json
-    # Real embeddings: calls Vertex AI, sends the snapshots' code to Google
-    # and costs money. Owner action; see docs/RAG.md.
-    GOOGLE_CLOUD_PROJECT=... python -m evals.rag_recall --embedder vertex
 
 For every task in evals/e2e/tasks the query is the issue text (title and
 body, exactly what the pipeline receives) and the corpus is the task's
@@ -40,13 +37,12 @@ from automaintainer._runtime.retrieval import (
     Embedder,
     HashingEmbedder,
     InMemoryRetriever,
-    VertexEmbedder,
     chunk_repository,
 )
 from evals.e2e.taskset import TASKS_DIR, E2ETask, load_e2e_tasks
 from evals.taskset import TaskError
 
-EMBEDDERS = ("hashing", "vertex")
+EMBEDDERS = ("hashing",)
 
 
 def changed_lines(old: list[str], new: list[str]) -> set[int]:
@@ -135,8 +131,6 @@ def evaluate_task(task: E2ETask, embedder: Embedder, *, k: int) -> dict:
 
 
 def make_embedder(name: str) -> Embedder:
-    if name == "vertex":
-        return VertexEmbedder()
     return HashingEmbedder()
 
 

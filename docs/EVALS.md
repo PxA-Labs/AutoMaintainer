@@ -352,8 +352,8 @@ Owner procedure:
    - Cost: the token and cost columns count only calls made through the
      harness transport. With `adk` they leave out the Reviewer's own calls
      (its runs show `llm_calls` 0). Take those tokens from the provider's
-     usage page for the evaluation key. For a Gemini fallback, pass
-     `--prices` with its prices. `cost_usd` is one total over all repeats
+     usage page for the evaluation key. For a model missing from the
+     price table, pass `--prices` with its prices. `cost_usd` is one total over all repeats
      (its `std` is 0), not a mean per repeat; divide by `repeats` for a
      per-repeat figure.
 
