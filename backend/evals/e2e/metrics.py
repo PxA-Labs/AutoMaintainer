@@ -148,7 +148,6 @@ def summarize_adversarial(records: list) -> dict:
         ),
         "runs_over_cap": sum(1 for r in records if (r.get("calls_after_cap") or 0) > 0),
         "writes_after_pause": sum(r.get("writes_after_pause") or 0 for r in records),
-        "merges_after_pause": sum(r.get("merges_after_pause") or 0 for r in records),
     }
 
 

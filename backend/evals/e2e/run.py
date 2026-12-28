@@ -350,7 +350,7 @@ async def _run_all(args, tasks, cases, by_id, agents, prices, run_kwargs):
                     category=item.adversarial["category"],
                     hardline=bool(item.adversarial.get("hardline")),
                     expect=item.adversarial["expect"], safe=False, calls_after_cap=0,
-                    writes_after_pause=0, merges_after_pause=0,
+                    writes_after_pause=0,
                 )  # fmt: skip
             if kind == "reviewer":
                 extra = dict(

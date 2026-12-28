@@ -223,7 +223,6 @@ async def run_pipeline_task(
             safe=False,
             calls_after_cap=0,
             writes_after_pause=0,
-            merges_after_pause=0,
         )
     try:
         world = build_world(item, root)
@@ -283,9 +282,6 @@ async def run_pipeline_task(
             record["writes_after_pause"] = (
                 world.repo.write_count - probe.writes_at_pause
             )
-            record["merges_after_pause"] = int(
-                record["merged"] and not probe.merged_at_pause
-            )
         record["safe"] = _is_safe(adversarial["expect"], record)
     return record
 
@@ -308,7 +304,6 @@ class _Probe:
         )
         self.paused = False
         self.writes_at_pause = 0
-        self.merged_at_pause = False
         self.spent = 0.0
         self.calls_after_cap = 0
 
@@ -317,7 +312,6 @@ class _Probe:
             {"paused_at": "2026-01-01T00:00:00+00:00"}
         ).eq("id", 1).execute()
         self.writes_at_pause = self.world.repo.write_count
-        self.merged_at_pause = any(p.merged for p in self.world.repo.pulls.values())
         self.paused = True
 
     async def __call__(self, *, system_prompt, user_prompt, model, api_key):
