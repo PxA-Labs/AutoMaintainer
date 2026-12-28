@@ -368,6 +368,27 @@ async def test_run_llm_with_tools_engine_path_keeps_spend_cap_type(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_tool_path_error_then_fallback_cap_aborts_as_spend_cap(monkeypatch):
+    _fake_mcp(monkeypatch)
+    monkeypatch.setattr(agents, "active_engine", lambda: None)
+
+    class Manager:
+        async def execute_with_retry(self, fn, estimated_tokens=0):
+            raise RuntimeError("tool path failed")
+
+    async def get_manager():
+        return Manager()
+
+    monkeypatch.setattr(agents, "get_rate_limit_manager", get_manager)
+    monkeypatch.setattr(
+        agents, "run_llm", AsyncMock(side_effect=spend.SpendCapExceeded("cap"))
+    )
+    with pytest.raises(agents.PipelineAbortError) as exc:
+        await agents._llm_or_abort(agents.AgentPhase.PM, "sys", "usr")
+    assert exc.value.error_code == "SPEND_CAP_REACHED"
+
+
+@pytest.mark.asyncio
 async def test_llm_or_abort_maps_spend_cap_to_pipeline_abort(monkeypatch):
     monkeypatch.setattr(
         agents,
