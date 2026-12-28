@@ -1,8 +1,8 @@
 # Deploying AutoMaintainer
 
 This guide covers the supported ways to run AutoMaintainer outside a dev
-laptop: Docker Compose, Render and a single container (for example Hugging
-Face Spaces), plus hosting the dashboard on Vercel.
+laptop: Docker Compose, one Google Cloud VM, Render and a single container (for
+example Hugging Face Spaces), plus hosting the dashboard on Vercel.
 It lists every environment variable the backend reads and the security rules
 for production.
 
@@ -11,6 +11,7 @@ for production.
 - [Option A: Docker Compose](#option-a-docker-compose-local-or-a-single-prod-like-host)
 - [Option B: Render](#option-b-render)
 - [Option C: a single container](#option-c-a-single-container-plain-docker-run-hugging-face-spaces-without-the-ide)
+- [Option D: one Google Cloud VM](#option-d-one-google-cloud-vm)
 - [Optional features](#optional-features)
 - [Dashboard on Vercel](#dashboard-on-vercel)
 - [The image](#the-image)
@@ -385,6 +386,64 @@ Periodic maintenance (stale-run cleanup, repo sync) also
 needs a beat process. On a single container, add `CELERY_QUEUES=agent_runs,maintenance,github_sync`
 and run `celery -A celery_app beat -s /tmp/celerybeat-schedule` somewhere, for
 example as a second Space.
+
+## Option D: one Google Cloud VM
+
+This runs Option A on one Compute Engine VM. It is the whole backend (API,
+worker, beat, Redis) on one machine, with Supabase as the database and the
+dashboard hosted separately. It replaces the removed Terraform and Cloud Run
+deployment (see [Upgrade notes](#upgrade-notes)); it needs no Terraform.
+
+Google's free-trial credit is time-limited. Check the current terms, and
+plan where the stack goes when it ends; the same steps work on any Linux VM.
+
+1. **Create the VM.** `e2-standard-2` (8 GB RAM) is a safe size;
+   `e2-medium` (4 GB) is the minimum. The always-free `e2-micro` (1 GB) is
+   too small. Give it a 30 GB disk for repository clones.
+
+   ```bash
+   gcloud compute instances create automaintainer \
+     --machine-type=e2-standard-2 --zone=<zone> \
+     --image-family=debian-12 --image-project=debian-cloud \
+     --boot-disk-size=30GB
+   ```
+
+2. **Install Docker** (includes Compose v2) and start the stack:
+
+   ```bash
+   gcloud compute ssh automaintainer --zone=<zone>
+   curl -fsSL https://get.docker.com | sudo sh
+   git clone https://github.com/PxA-Labs/AutoMaintainer.git && cd AutoMaintainer
+   cp backend/.env.example backend/.env   # fill it in; never commit it
+   sudo docker compose up -d --build
+   curl -fsS http://localhost:8000/healthz
+   ```
+
+   In `backend/.env` set `ALLOWED_ORIGINS` and `DASHBOARD_URL` to the
+   dashboard's origin. Leave `AUTH_DEV_BYPASS` unset.
+
+3. **Expose the API over HTTPS.** The default VPC firewall blocks port 8000
+   from the internet; keep it that way and put one of these in front:
+   - **Cloudflare Tunnel** (no open ports): run `cloudflared` on the VM and
+     route a hostname on your Cloudflare domain to `http://localhost:8000`.
+   - **Caddy** (automatic certificates): point a DNS name at the VM's
+     external IP, allow ports 80 and 443 in the firewall, and run
+     `caddy reverse-proxy --from api.example.com --to localhost:8000`.
+
+   Then set the GitHub App's webhook to `https://<api-host>/webhooks/github`
+   and the dashboard's `NEXT_PUBLIC_BACKEND_URL` to `https://<api-host>`.
+
+4. **Set a budget alert** in the Cloud console (Billing, Budgets & alerts),
+   so spending is visible long before the credit runs out.
+
+To update: `git pull && sudo docker compose up -d --build`. All persistent
+data is in Supabase; the VM's volumes hold only the Redis queue and
+repository clones, which are rebuilt on demand.
+
+This Compose setup does not give the worker a Docker sandbox, so test
+verification reports an error unless you configure one
+([Verification and sandboxes](#verification-and-sandboxes)). Do not set
+`VERIFY_ALLOW_LOCAL=true` on a shared VM, and keep `MERGE_POLICY=human`.
 
 ## Optional features
 
@@ -853,7 +912,7 @@ not match `release.yml`'s `v*.*.*`, so they create no GitHub release.
 
 ## Upgrade notes
 
-- **Google Cloud support removed.** The Terraform deployment (Option D,
+- **Google Cloud support removed.** The Terraform deployment (the former Option D,
   `infra/terraform`, `deploy-gcp.yml`), the Cloud Run Jobs sandbox
   (`SANDBOX_BACKEND=cloud_run_job` and the `CLOUD_RUN_SANDBOX_*` settings),
   the Cloud Trace and Cloud Monitoring exporters (`OTEL_CLOUD_TRACE_ENABLED`,
