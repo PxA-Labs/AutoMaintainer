@@ -4,7 +4,7 @@
 checkout (retrieval.chunk_repository), embeds what is new and writes it to
 the code_chunks table with the service role, then deletes the repository's
 chunks of every other commit. Off unless RAG_INDEXING_ENABLED is 1, true,
-yes or on: indexing sends code to Vertex AI and costs money (docs/RAG.md).
+yes or on (docs/RAG.md).
 
 Incremental: a chunk whose content_sha (sha256 of path, symbol and content)
 is already stored for the repository, at any commit, reuses that embedding,
@@ -56,7 +56,7 @@ from pathlib import Path
 from automaintainer._runtime.retrieval import (
     CodeChunk,
     Embedder,
-    VertexEmbedder,
+    HashingEmbedder,
     chunk_repository,
 )
 
@@ -157,7 +157,7 @@ def _supabase():
 
 
 def _embedder() -> Embedder:
-    return VertexEmbedder()
+    return HashingEmbedder()
 
 
 def _org_of(sb, repository_id: int) -> str:

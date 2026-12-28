@@ -51,7 +51,6 @@ RUNTIME_MODULES = (
 )
 RUNNER_SUBMODULES = (
     "base",
-    "cloud_run_job_sandbox",
     "docker_sandbox",
     "local",
     "sandbox",

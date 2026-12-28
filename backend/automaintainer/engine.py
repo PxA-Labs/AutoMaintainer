@@ -132,7 +132,7 @@ class AutoMaintainerEngine:
     ``nodes``: replacement node functions, as ``agents.build_graph``.
     ``retriever``: an optional retriever factory for code retrieval, used
     only with ``config.rag_retrieval_enabled``; without it the engine
-    retrieves through its own ``supabase`` client and Vertex AI embeddings.
+    retrieves through its own ``supabase`` client and the hashing embedder.
 
     Use it as an async context manager, or call ``aclose()``.
     """

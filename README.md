@@ -23,8 +23,7 @@ cancellation, the retry loop, the trust gate, the merge policy and every
 GitHub write. The same engine runs behind the FastAPI server and Celery
 workers, and on its own as the `automaintainer` Python package
 (`AutoMaintainerEngine`). Optional parts, such as the ADK Reviewer, code
-retrieval, the sandbox backends and Cloud Trace and Cloud Monitoring export,
-are off by default.
+retrieval, the sandbox backend and OTLP export, are off by default.
 
 The model is **Llama 3.3 70B on Groq**. On the main (GitNexus tool) path, a
 failed 70B call falls back to **Llama 3.1 8B** without notice, so reviews and
@@ -70,18 +69,18 @@ unless you turn them on.
 - **Code context**: an AST map of the clone (tree-sitter) and GitNexus tools over MCP. GitNexus runs locally. Prompts, including repository content, are sent to Groq.
 
 **Engine and extensions**
-- **Python SDK** (`backend/automaintainer/`): `AutoMaintainerEngine` runs the pipeline in-process with per-engine configuration, isolated concurrent runs and cancellation. The distribution name is `automaintainer`; the extras are `server` (the API server, Celery and OpenTelemetry), `adk` and `rag`. See [Python SDK](#python-sdk).
+- **Python SDK** (`backend/automaintainer/`): `AutoMaintainerEngine` runs the pipeline in-process with per-engine configuration, isolated concurrent runs and cancellation. The distribution name is `automaintainer`; the extras are `server` (the API server, Celery and OpenTelemetry) and `adk`. See [Python SDK](#python-sdk).
 - **ADK Reviewer** (*opt-in*, `backend/automaintainer/_specialists/`): a read-only, tool-using reviewer built with Google's Agent Development Kit, selected with `REVIEWER_BACKEND=adk` and the `adk` extra. The default is `langgraph`, the single-prompt review. Design: [docs/design/adk-specialist-agents.md](./docs/design/adk-specialist-agents.md).
-- **Code retrieval** (*opt-in*, [docs/RAG.md](./docs/RAG.md)): function-level chunks of the target repository in `code_chunks` on pgvector, with org-scoped RLS. With `RAG_RETRIEVAL_ENABLED`, the PM prompt gets the nearest chunks and the ADK Reviewer's `search_code` can use the index. Indexing (`RAG_INDEXING_ENABLED`) embeds the code with Vertex AI (the `rag` extra), so repository code is sent to Google Cloud.
-- **Sandboxed verification** (*opt-in*, [docs/VERIFICATION.md](./docs/VERIFICATION.md)): the target repository's tests run through a sandbox backend selected with `SANDBOX_BACKEND`. Two backends ship: Docker (`backend/automaintainer/runners/docker_sandbox.py`) and Cloud Run Jobs (`backend/automaintainer/runners/cloud_run_job_sandbox.py`). Without a backend, verification refuses to run on the host unless `VERIFY_ALLOW_LOCAL=true`, so `ci` does not merge.
+- **Code retrieval** (*opt-in*, [docs/RAG.md](./docs/RAG.md)): function-level chunks of the target repository in `code_chunks` on pgvector, with org-scoped RLS. With `RAG_RETRIEVAL_ENABLED`, the PM prompt gets the nearest chunks and the ADK Reviewer's `search_code` can use the index. Indexing (`RAG_INDEXING_ENABLED`) embeds the code offline with a lexical hashing embedder (no external calls), so matches depend on shared identifiers and words rather than meaning.
+- **Sandboxed verification** (*opt-in*, [docs/VERIFICATION.md](./docs/VERIFICATION.md)): the target repository's tests run through a sandbox backend selected with `SANDBOX_BACKEND`. One backend ships: Docker (`backend/automaintainer/runners/docker_sandbox.py`). Without a backend, verification refuses to run on the host unless `VERIFY_ALLOW_LOCAL=true`, so `ci` does not merge.
 
 **Operations**
 - **Dashboard** (`dashboard/`): start and stop runs, live logs through Supabase Realtime, run history and an org admin page.
 - **Web IDE**: a Monaco editor over the repository clone, inline AI assist (rate-limited per user and per organization) and a "propose changes" flow that opens a PR.
 - **Opt-in admin terminal**: a PTY over WebSocket, off unless `ENABLE_TERMINAL=true`, and limited to `TERMINAL_ADMIN_USER_IDS`.
 - **Evaluation** ([docs/EVALS.md](./docs/EVALS.md)): an Implementer harness (`backend/evals/`, 30 synthetic tasks with hidden tests) and an end-to-end evaluation of the whole engine (`backend/evals/e2e/`, 24 tasks from real upstream files, plus 27 Reviewer cases). Offline oracle, no-op and replay modes run in CI; live runs against Groq are manual. No live results are published yet.
-- **Observability** ([docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md)): OpenTelemetry traces and metrics with bounded labels, including run outcomes, run duration, LLM tokens and an estimated LLM cost. Export to Cloud Trace (`OTEL_CLOUD_TRACE_ENABLED`) and Cloud Monitoring (`OTEL_CLOUD_MONITORING_ENABLED`) is *opt-in*.
-- **Deployment options**: Docker image (non-root), Docker Compose, a Render blueprint, a static dashboard export for Vercel, and Terraform for Google Cloud. See [Deployment](#deployment).
+- **Observability** ([docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md)): OpenTelemetry traces and metrics with bounded labels, including run outcomes, run duration, LLM tokens and an estimated LLM cost. Export over OTLP (`OTEL_EXPORTER_OTLP_ENDPOINT`) is *opt-in*.
+- **Deployment options**: Docker image (non-root), Docker Compose, a Render blueprint, and a static dashboard export for Vercel (AWS Amplify is the planned dashboard host). See [Deployment](#deployment).
 
 No end-to-end latency or success-rate figures are claimed. None have been
 measured on live models.
@@ -147,7 +146,7 @@ Backend dependencies are managed with [uv](https://docs.astral.sh/uv/) (`backend
 ```bash
 cd backend
 uv sync --extra server       # creates backend/.venv from uv.lock (incl. the dev group: pytest, black, flake8)
-# optional: --extra adk (google-adk + litellm), --extra rag (google-genai, Vertex AI embeddings)
+# optional: --extra adk (google-adk + litellm)
 uv run uvicorn main:app --reload --port 8000
 ```
 
@@ -165,7 +164,7 @@ docker compose up --build   # http://localhost:8000
 ```
 
 ### Python SDK
-The engine also installs on its own as the `automaintainer` package, without Celery or the server code (`main`, `tasks`). The base install covers `AutoMaintainerEngine`. The extras add optional parts: `server` (the API server, Celery and OpenTelemetry, for example `pip install "./backend[server]"`), `adk` (the ADK Reviewer) and `rag` (Vertex AI embeddings for code retrieval). Publishing to PyPI is off until the owner enables it (`.github/workflows/publish-sdk.yml`), so build the wheel from the repository:
+The engine also installs on its own as the `automaintainer` package, without Celery or the server code (`main`, `tasks`). The base install covers `AutoMaintainerEngine`. The extras add optional parts: `server` (the API server, Celery and OpenTelemetry, for example `pip install "./backend[server]"`), and `adk` (the ADK Reviewer). Publishing to PyPI is off until the owner enables it (`.github/workflows/publish-sdk.yml`), so build the wheel from the repository:
 ```bash
 cd backend && uv build        # dist/automaintainer-<version>-py3-none-any.whl (+ the sdist)
 ```
@@ -185,7 +184,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md#engine) for what an engine isolates.
 
 The optional parts are fields of the same config. This example turns on the
 ADK Reviewer and code retrieval, and injects an in-memory index instead of
-the default pgvector one (install with `uv sync --extra adk --extra rag`):
+the default pgvector one (install with `uv sync --extra adk`):
 ```python
 from pathlib import Path
 from automaintainer import AutoMaintainerConfig, AutoMaintainerEngine
@@ -211,7 +210,7 @@ async def main():
     async with AutoMaintainerEngine(config, retriever=retriever_factory) as engine:
         result = await engine.run("owner/repo", target_issue=42)
 ```
-`HashingEmbedder` is an offline lexical baseline; for Vertex AI embeddings and
+`HashingEmbedder` is the offline lexical embedder the server also uses; for
 the pgvector index, see [docs/RAG.md](./docs/RAG.md). The ADK Reviewer also
 needs `rg` (ripgrep) on the `PATH` for its fallback search.
 
@@ -236,7 +235,6 @@ Read [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) before deploying. It covers th
   ```bash
   docker pull ghcr.io/pxa-labs/automaintainer:latest
   ```
-* **Google Cloud (Terraform):** [`infra/terraform`](./infra/terraform/README.md) describes the API on Cloud Run, the workers on a Compute Engine VM, Secret Manager, Artifact Registry, a billing budget, the Cloud Run Jobs verification sandbox and optional monitoring. `.github/workflows/deploy-gcp.yml` deploys through Workload Identity Federation, with no stored key. The owner steps are in [docs/DEPLOYMENT.md, Option D](./docs/DEPLOYMENT.md#option-d-google-cloud-terraform). The configuration has not yet been applied to a live project.
 
 Never set `AUTH_DEV_BYPASS` in a deployment. Leave `ENABLE_TERMINAL` unset unless you have read the terminal section of the deployment guide.
 
@@ -262,7 +260,6 @@ See [SECURITY.md](./SECURITY.md) for how to report a vulnerability and for a sum
 - [docs/RAG.md](./docs/RAG.md): code retrieval, tenancy, data egress and cost.
 - [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md): the metric catalogue and its label rules.
 - [docs/design/adk-specialist-agents.md](./docs/design/adk-specialist-agents.md): design note for ADK specialist agents under the LangGraph engine.
-- [infra/terraform/README.md](./infra/terraform/README.md): the Google Cloud Terraform configuration.
 - [SECURITY.md](./SECURITY.md): reporting a vulnerability, and a summary of the security controls.
 - [CONTRIBUTING.md](./CONTRIBUTING.md): development setup, tests, CI checks and pull request conventions.
 
@@ -270,18 +267,17 @@ See [SECURITY.md](./SECURITY.md) for how to report a vulnerability and for a sum
 
 ## Status and roadmap
 
-The evaluation baseline, the Google Cloud deployment, the ADK Reviewer, code
-retrieval, and metrics with alerting are implemented in code. Each one is off
-by default or needs an owner to deploy it:
+The evaluation baseline, the ADK Reviewer, code retrieval and metrics are
+implemented in code. Each one is off by default or needs an owner to turn it
+on:
 
 | Feature | How it is turned on |
 | --- | --- |
 | End-to-end evaluation | Offline modes run in CI. Live runs: manual dispatch of `evals.yml` with the suite `e2e` (needs the `GROQ_API_KEY` secret). |
-| Google Cloud deployment | `terraform apply` in `infra/terraform`, then `deploy-gcp.yml`. |
 | ADK Reviewer | `REVIEWER_BACKEND=adk` with the `adk` extra installed. The default is `langgraph`. |
-| Code retrieval | `RAG_INDEXING_ENABLED` and `RAG_RETRIEVAL_ENABLED` with the `rag` extra installed, or `rag_enabled` in Terraform with the image built with `IMAGE_EXTRAS="server,rag"`. |
-| Sandboxed verification | `SANDBOX_BACKEND`. Terraform sets it to `cloud_run_job` on the Google Cloud worker only. |
-| Cloud Trace and Cloud Monitoring | `OTEL_CLOUD_TRACE_ENABLED` and `OTEL_CLOUD_MONITORING_ENABLED`, or `cloud_trace_enabled`, `cloud_monitoring_enabled` and `monitoring_app_alerts_enabled` in Terraform. |
+| Code retrieval | `RAG_INDEXING_ENABLED` and `RAG_RETRIEVAL_ENABLED`. No extra is needed. |
+| Sandboxed verification | `SANDBOX_BACKEND`, for example `runners.docker_sandbox:create`. |
+| Metrics and traces export | `OTEL_EXPORTER_OTLP_ENDPOINT`. |
 
 What remains are owner steps that need credentials or cost money. The full
 ordered checklist is in [#532](https://github.com/PxA-Labs/AutoMaintainer/issues/532).
@@ -290,10 +286,9 @@ deployment, and also covers restoring Supabase and applying the migrations,
 PyPI trusted publishing and publishing the security advisory drafts. The main
 validation steps are:
 
-1. **First deployment** ([#527](https://github.com/PxA-Labs/AutoMaintainer/issues/527)): apply Terraform, add the secret values (including `redis-url`), run the sandbox smoke test, then turn on Cloud Monitoring and the application alerts.
-2. **Live evaluation baseline**: the first live end-to-end run against Groq.
-3. **ADK spike and Reviewer comparison** ([#525](https://github.com/PxA-Labs/AutoMaintainer/issues/525)): run `backend/evals/spike_adk_groq.py` for a go or no-go on Groq tool calling, then compare the two Reviewer backends over at least three repeats. `REVIEWER_BACKEND` stays `langgraph` unless the false-approval rate does not get worse **and** at least one other figure (false rejections, fix iterations, cost or latency) improves. Before enabling it in a deployment, add ripgrep to the image ([docs/DEPLOYMENT.md, ADK Reviewer](./docs/DEPLOYMENT.md#adk-reviewer)).
-4. **Vertex recall check** ([#526](https://github.com/PxA-Labs/AutoMaintainer/issues/526)): measure recall with Vertex AI embeddings before turning on indexing or retrieval.
+1. **Live evaluation baseline**: the first live end-to-end run against Groq.
+2. **ADK spike and Reviewer comparison** ([#525](https://github.com/PxA-Labs/AutoMaintainer/issues/525)): run `backend/evals/spike_adk_groq.py` for a go or no-go on Groq tool calling, then compare the two Reviewer backends over at least three repeats. `REVIEWER_BACKEND` stays `langgraph` unless the false-approval rate does not get worse **and** at least one other figure (false rejections, fix iterations, cost or latency) improves. Before enabling it in a deployment, add ripgrep to the image ([docs/DEPLOYMENT.md, ADK Reviewer](./docs/DEPLOYMENT.md#adk-reviewer)).
+3. **Retrieval quality** ([#526](https://github.com/PxA-Labs/AutoMaintainer/issues/526)): the offline embedder is lexical, so recall on a real repository is still to be measured; a local semantic embedder is a possible follow-up.
 
 ---
 
