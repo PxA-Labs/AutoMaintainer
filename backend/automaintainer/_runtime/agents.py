@@ -1245,6 +1245,8 @@ def _repo_guidance(gh_repo, base_ref: str) -> str:
     """Conventions files from the base branch, as untrusted data; "" if none."""
     if gh_repo is None:
         return ""
+    # Read per node, not cached: up to 3 GitHub GETs per call, usually 404s.
+    # Cache in AgentState only if rate limits become a problem.
     blocks = []
     for path in REPO_GUIDANCE_FILES:
         try:
