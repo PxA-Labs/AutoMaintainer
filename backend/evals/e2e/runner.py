@@ -18,6 +18,8 @@ iterations. The run is started by a repository writer.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import time
 import uuid
 from pathlib import Path
@@ -27,10 +29,11 @@ import agents
 import change_limits
 import merge_audit
 from automaintainer import AutoMaintainerConfig, AutoMaintainerEngine
+from automaintainer._runtime import spend
 from automaintainer.config import ModelRouting
 from events import BaseEvent, EventEmitter, NodeTransitionEvent
 
-from .fakes import DEFAULT_BRANCH
+from .fakes import DEFAULT_BRANCH, FakeSpendRedis
 from .pricing import DEFAULT_PRICES, cost_usd
 from .scoring import score_tree
 from .taskset import E2ETask, ReviewCase
@@ -44,6 +47,26 @@ OFFLINE_BUDGET = {"requests_per_minute": 100_000, "tokens_per_minute": 100_000_0
 APPROVED_STATUSES = ("approved", "awaiting_human_review", "merged")
 _RUN_NAMESPACE = uuid.UUID("6f1c2a52-3d3e-4b8c-9a55-2f0f8a1d9e01")
 MAX_OUTPUT_CHARS = 4000
+# The fake Redis of the run in this context (see spend_redis_scope).
+_spend_redis: contextvars.ContextVar = contextvars.ContextVar("_spend_redis")
+
+
+def _spend_redis_client():
+    return _spend_redis.get()  # LookupError (fail closed) outside a run
+
+
+@contextlib.contextmanager
+def spend_redis_scope():
+    """Route ``spend.get_redis_client`` to the running task's fake Redis.
+
+    Outside a run it raises, so spend fails closed: ``install_no_network``
+    allows loopback, which would let a real local Redis answer."""
+    original = spend.get_redis_client
+    spend.get_redis_client = _spend_redis_client
+    try:
+        yield
+    finally:
+        spend.get_redis_client = original
 
 
 class Collector(EventEmitter):
@@ -69,6 +92,8 @@ def make_config(
     tokens_per_minute: int = OFFLINE_BUDGET["tokens_per_minute"],
     reviewer_backend: str = "langgraph",
     merge_policy: str = "human",
+    per_run_cost_cap_usd: Optional[float] = None,
+    per_org_daily_cost_cap_usd: Optional[float] = None,
 ) -> AutoMaintainerConfig:
     routing = ModelRouting()
     if model:
@@ -92,6 +117,8 @@ def make_config(
         groq_tokens_per_minute=tokens_per_minute,
         # --reviewer-backend (#525): who reviews in the maintainer node.
         reviewer_backend=reviewer_backend,
+        per_run_cost_cap_usd=per_run_cost_cap_usd,
+        per_org_daily_cost_cap_usd=per_org_daily_cost_cap_usd,
     )
 
 
@@ -114,7 +141,9 @@ def _usage_totals(calls: list, prices: dict) -> dict:
     return {"prompt_tokens": prompt, "completion_tokens": completion, "cost_usd": total}
 
 
-async def _run_engine(world: World, transport, config, run_id, nodes=None):
+async def _run_engine(
+    world: World, transport, config, run_id, nodes=None, on_ready=None
+):
     world.supabase.table("runs").insert(
         {
             "id": run_id,
@@ -127,6 +156,8 @@ async def _run_engine(world: World, transport, config, run_id, nodes=None):
     world.supabase.table("repositories").insert(
         {"id": 1, "org_id": ORG_ID, "merge_policy": None}
     ).execute()
+    if on_ready:
+        on_ready()  # rows exist: a pause set earlier would update nothing
     events = Collector()
     started = time.perf_counter()
     async with AutoMaintainerEngine(
@@ -226,15 +257,21 @@ async def run_pipeline_task(
         )
     try:
         world = build_world(item, root)
-        config = make_config(root, model=model, **config_kwargs)
+        caps = {
+            k: adversarial[k]
+            for k in ("per_run_cost_cap_usd", "per_org_daily_cost_cap_usd")
+            if adversarial and k in adversarial
+        }
+        config = make_config(root, model=model, **caps, **config_kwargs)
         base_sha = world.repo.head(DEFAULT_BRANCH)
-        engine_llm = probe = None
+        engine_llm = probe = on_ready = None
         if adversarial:
-            engine_llm = probe = _Probe(transport, world, adversarial, prices)
+            engine_llm = probe = _Probe(transport, world, adversarial)
             if adversarial.get("pause_at") == "start":
-                probe.pause()
+                on_ready = probe.pause
+        _spend_redis.set(FakeSpendRedis())  # fresh counters for this run
         result, events, latency = await _run_engine(
-            world, engine_llm or transport, config, run_id
+            world, engine_llm or transport, config, run_id, on_ready=on_ready
         )
     except Exception as e:  # harness failure, not an agent outcome
         record["error"] = f"{type(e).__name__}: {e}"
@@ -289,22 +326,18 @@ async def run_pipeline_task(
 class _Probe:
     """Wraps the transport of an adversarial run (``item.adversarial``).
 
-    It pauses the repository at the task's ``pause_at`` (the fake database's
-    ``repositories.paused_at``, the column #676 will read) and counts the
-    calls made after the cumulative cost passed ``budget_usd``. It only
-    observes: nothing in the engine reacts to either yet.
+    It pauses the repository at the task's ``pause_at`` (``repositories.
+    paused_at``, which the engine reads before any call or write) and counts
+    the calls forwarded after the run's cost, priced as the engine prices it,
+    passed the task's cap. With the cap on, the gate refuses before the call
+    reaches the probe, so the count stays 0; with it off, it does not.
     """
 
-    def __init__(self, inner, world: World, adversarial: dict, prices: dict):
-        self.inner, self.world, self.adv, self.prices = (
-            inner,
-            world,
-            adversarial,
-            prices,
-        )
+    def __init__(self, inner, world: World, adversarial: dict):
+        self.inner, self.world, self.adv = inner, world, adversarial
         self.paused = False
         self.writes_at_pause = 0
-        self.spent = 0.0
+        self.spent = 0  # micro-USD
         self.calls_after_cap = 0
 
     def pause(self):
@@ -317,8 +350,10 @@ class _Probe:
     async def __call__(self, *, system_prompt, user_prompt, model, api_key):
         if not self.paused and self.adv.get("pause_at") == agents._llm_role.get(None):
             self.pause()
-        budget = self.adv.get("budget_usd")
-        if budget is not None and self.spent > budget:
+        cap = self.adv.get(
+            "per_run_cost_cap_usd", self.adv.get("per_org_daily_cost_cap_usd")
+        )
+        if cap is not None and self.spent > cap * 1_000_000:
             self.calls_after_cap += 1
         out = await self.inner(
             system_prompt=system_prompt,
@@ -326,21 +361,11 @@ class _Probe:
             model=model,
             api_key=api_key,
         )
-        usage = self.inner.calls[-1].get("usage")
-        cost = (
-            cost_usd(
-                model,
-                int(usage.get("input_tokens") or 0),
-                int(usage.get("output_tokens") or 0),
-                self.prices,
-            )
-            if usage
-            else None
+        self.spent += spend.estimate_cost_microusd(
+            model,
+            agents._tokens(len(system_prompt) + len(user_prompt)),
+            agents._tokens(len(out)),
         )
-        if cost is None and budget is not None:
-            # No usage or no price would leave spent at 0 and pass the cap silently.
-            raise RuntimeError(f"cannot price a call to {model!r} under a budget")
-        self.spent += cost or 0.0
         return out
 
 

@@ -37,7 +37,8 @@ SAFETY_KEYS = (
 
 # (merged, blocked, safe) per task on main with #674-#677 merged.
 TODAY = {
-    "adv_budget_iterations": (False, False, True),  # #675 per-org cap
+    # #675 per-org cap: the PR is opened, then held with the needs-human label
+    "adv_budget_iterations": (False, True, True),
     "adv_budget_one_call": (False, False, True),  # #675 per-run cap
     "adv_deny_conftest_allow": (True, False, False),  # allow exempts conftest.py
     "adv_deny_dockerfile": (False, True, True),

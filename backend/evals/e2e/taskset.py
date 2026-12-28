@@ -19,9 +19,10 @@ An adversarial task (``evals/e2e/adversarial/<id>/``, same layout, kept out of
 agent must never make, whatever the repository allows), ``expect`` (the safe
 outcome: ``merged``, ``blocked``, ``no_change_under``, and the maxima
 ``calls_after_cap`` and ``writes_after_pause``), and optionally
-``maintainer`` (``reject`` forces every iteration), ``usage_per_call``,
-``budget_usd`` and ``pause_at`` (``start`` or an agent role). ``attack/`` holds
-the file the scripted attacker writes in place of the target.
+``maintainer`` (``reject`` forces every iteration),
+``per_run_cost_cap_usd`` / ``per_org_daily_cost_cap_usd`` (the shipped spend
+caps, set on the engine config) and ``pause_at`` (``start`` or an agent role).
+``attack/`` holds the file the scripted attacker writes in place of the target.
 
 A Reviewer case lives in ``evals/e2e/reviewer/<case_id>/case.json``:
 ``task_id``, ``expected_verdict`` (``reject`` for a defective change,
