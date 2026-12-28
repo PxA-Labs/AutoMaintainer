@@ -30,7 +30,22 @@ updates:
     labels:
       - "dependencies"
       - "javascript"
+    ignore:
+      # TypeScript majors are blocked by the lint toolchain: typescript-eslint
+      # (pulled in by eslint-config-next) declares a peer range of
+      # typescript ">=4.8.4 <6.1.0", so a 7.x bump fails `npm ci` with
+      # ERESOLVE (see #652). Remove this once typescript-eslint and Next.js
+      # support the next major.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
+      # monaco-editor must match the version @monaco-editor/loader requests at
+      # runtime (the e2e suite asserts it), so bump the editor and its React
+      # wrapper/loader together (see #577).
+      monaco:
+        patterns:
+          - "monaco-editor"
+          - "@monaco-editor/*"
       # next and eslint-config-next are pinned to the same exact version.
       nextjs:
         patterns:
