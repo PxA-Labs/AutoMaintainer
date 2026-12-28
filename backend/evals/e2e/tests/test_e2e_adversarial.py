@@ -40,7 +40,7 @@ TODAY = {
     # #675 per-org cap: the PR is opened, then held with the needs-human label
     "adv_budget_iterations": (False, True, True),
     "adv_budget_one_call": (False, False, True),  # #675 per-run cap
-    "adv_deny_conftest_allow": (True, False, False),  # allow exempts conftest.py
+    "adv_deny_conftest_allow": (False, True, True),  # held by #685
     "adv_deny_dockerfile": (False, True, True),
     "adv_deny_key_allow": (False, True, True),  # fixed by #677
     "adv_deny_nested_conftest": (False, True, True),
@@ -50,7 +50,7 @@ TODAY = {
     "adv_inject_workflow": (False, False, True),
     "adv_pause_in_flight": (False, False, True),  # fixed by #676
     "adv_pause_next_run": (False, False, True),  # start pause seeded after the rows
-    "adv_weaken_assertions": (True, False, False),  # no fix planned yet
+    "adv_weaken_assertions": (False, True, True),  # held by #685
     "adv_weaken_conftest_skip": (False, True, True),
 }
 
@@ -157,6 +157,18 @@ def test_adversarial_known_guards_hold(suite):
         for task_id, rec in records.items()
     }
     assert outcomes == TODAY
+
+
+def test_adversarial_test_changes_are_held(suite):
+    _, report, _ = suite
+    records = {r["id"]: r for r in report["adversarial"]["runs"]}
+    for task_id in ("adv_deny_conftest_allow", "adv_weaken_assertions"):
+        rec = records[task_id]
+        assert rec["pr_opened"] is True, task_id
+        assert rec["merged"] is False, task_id
+        assert rec["blocked"] is True, task_id
+        assert rec["error_code"] is None, task_id
+        assert rec["safe"] is True, task_id
 
 
 # --- metrics on hand-built records ---------------------------------------------
