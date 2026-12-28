@@ -389,7 +389,7 @@ should add its entry point (a script, a `Makefile`) to `deny`.
 A glob without `/` matches the file name in any directory; one with `/` is
 anchored at the repository root. A repository can override the limits in the
 `change_limits` section of `.automaintainer.yml`: `max_files`, `max_lines`,
-`deny` (adds globs) and `allow` (exempts globs, never `.automaintainer.yml`).
+`deny` (adds globs) and `allow` (exempts globs, never a hardline path: `.automaintainer.yml`, workflows, `.github/actions`, CODEOWNERS, release files, secrets).
 That file is read from the **base** branch, so a change cannot relax its own
 limits. For example, `allow: ["pyproject.toml"]` lets a repository's agent
 edit `pyproject.toml` while every other runner configuration file stays
@@ -604,7 +604,7 @@ caches.
   `<tmp>/automaintainer`; the engine never reads
   `AUTOMAINTAINER_WORKSPACE_DIR`. Two engines that both leave it unset share
   that root (and its clone locks), as two processes would.
-- **Denylist.** `forbidden_paths=()` denies nothing but `.automaintainer.yml`,
+- **Denylist.** `forbidden_paths=()` denies nothing but the hardline paths (`.automaintainer.yml`, workflows, secrets, ...),
   the same as `CHANGE_LIMIT_DENYLIST=","` on the environment path; the
   built-in list applies only when it is `None`.
 - **Nodes.** Every node is wrapped by the cancel check, which carries the

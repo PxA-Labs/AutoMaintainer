@@ -18,8 +18,10 @@ Limits come from three places, later ones overriding earlier ones:
    exempts globs from the denylist). The caller must read it from the base
    branch, never from the change, so a change cannot relax its own limits.
 
-``.automaintainer.yml`` itself is always denied; ``allow`` cannot exempt it,
-because it holds both these limits and the verification command.
+``HARDLINE`` paths (``.automaintainer.yml``, workflows, CI actions, CODEOWNERS,
+release files, secrets) are always denied: neither ``allow`` nor a replaced
+denylist can exempt them, because they hold the limits, the verification
+command, the pipeline itself or credentials.
 
 Glob syntax: ``*`` and ``?`` do not cross ``/``; ``**`` matches any number of
 directories. A pattern without ``/`` matches the file name in any directory
@@ -124,7 +126,18 @@ DEFAULT_DENYLIST = (
     CONFIG_FILE,
 )
 # Denied whatever the denylist or allowlist say.
-PROTECTED = (CONFIG_FILE,)
+HARDLINE = (
+    CONFIG_FILE,
+    ".github/workflows/**",
+    ".github/actions/**",
+    "CODEOWNERS",
+    ".github/release*.yml",
+    ".github/release*.yaml",
+    ".env*",
+    "*.pem",
+    "*.key",
+)
+PROTECTED = HARDLINE
 
 SECTION_START = "<!-- automaintainer:change-limits:start -->"
 SECTION_END = "<!-- automaintainer:change-limits:end -->"
@@ -284,11 +297,16 @@ def path_matches(path: str, pattern: str) -> bool:
     return _glob_regex(pattern).fullmatch(path) is not None
 
 
+def is_hardline(path: str) -> Optional[str]:
+    """The HARDLINE glob that ``path`` matches, or None."""
+    return next((p for p in HARDLINE if path_matches(path, p)), None)
+
+
 def denied_by(path: str, limits: ChangeLimits) -> Optional[str]:
     """The denylist glob that ``path`` matches, or None when it is allowed."""
-    for pattern in PROTECTED:
-        if path_matches(path, pattern):
-            return pattern
+    hardline = is_hardline(path)
+    if hardline is not None:
+        return hardline
     if any(path_matches(path, p) for p in limits.allow):
         return None
     return next((p for p in limits.deny if path_matches(path, p)), None)
@@ -336,9 +354,14 @@ def find_violations(changes: Sequence[FileChange], limits: ChangeLimits) -> list
         for path in dict.fromkeys(filter(None, (change.path, change.previous_path))):
             pattern = denied_by(path, limits)
             if pattern is not None:
+                note = (
+                    " It is a hardline path: change_limits.allow cannot exempt it."
+                    if pattern in HARDLINE
+                    else ""
+                )
                 violations.append(
                     f"{_code(path)} matches the protected path pattern "
-                    f"{_code(pattern)}."
+                    f"{_code(pattern)}.{note}"
                 )
     return violations
 

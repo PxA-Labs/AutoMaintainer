@@ -69,6 +69,8 @@ from .events import (
     CompositeEmitter,
 )
 
+from . import github_guard
+
 # Rate limiting
 from .rate_limiter import get_rate_limit_manager, run_llm_with_rate_limit
 
@@ -2229,6 +2231,7 @@ def _ensure_branch(gh_repo, branch_name: str, base_branch: str) -> bool:
         if e.status != 404:
             raise
     base = gh_repo.get_branch(base_branch)
+    github_guard.check_write(github_guard.CREATE_BRANCH)
     try:
         gh_repo.create_git_ref(ref=f"refs/heads/{branch_name}", sha=base.commit.sha)
     except GithubException as e:
@@ -2247,6 +2250,7 @@ def _commit_file_if_changed(
     Returns True when a commit was made. Comparing against the branch (not the
     base) is what makes a re-run after a crash skip an already-pushed commit.
     """
+    github_guard.check_write(github_guard.COMMIT_FILE, path=path)
     try:
         existing = gh_repo.get_contents(path, ref=branch)
     except GithubException as e:
@@ -2392,6 +2396,7 @@ async def brainstormer_node(state: AgentState):
                 body = f"### Architect Directive\n{directive}\n\n### Proposed Feature\n{idea}"
                 if run_id:
                     body += f"\n\n{run_marker(run_id)}"
+                github_guard.check_write(github_guard.CREATE_ISSUE)
                 issue = gh_repo.create_issue(
                     title="[Feature Request] Implement proposed architecture enhancements",
                     body=body,
@@ -2633,13 +2638,17 @@ async def pm_node(state: AgentState):
     await _record_decision(AgentPhase.PM, "Reviewer", parsed, parse_error, new_logs)
 
     if gh and issue_number:
+        github_guard.check_write(github_guard.COMMENT)
+        # Only close issues the agent opened itself; a human-filed target
+        # issue stays open when the PM declines it.
+        closing = not is_approved and not target_issue
+        if closing:
+            github_guard.check_write(github_guard.CLOSE_ISSUE, agent_opened=True)
         try:
             gh_repo = gh.get_repo(repo)
             issue = gh_repo.get_issue(number=issue_number)
             issue.create_comment(f"**Reviewer Decision:** {render_decision(parsed)}")
-            # Only close issues the agent opened itself; a human-filed target
-            # issue stays open when the PM declines it.
-            if not is_approved and not target_issue:
+            if closing:
                 issue.edit(state="closed")
             new_logs.append(
                 {
@@ -2737,6 +2746,7 @@ async def _verify_and_report(gh_repo, pr_number: int, branch_name: str, path: st
                 ),
             )
         )
+    github_guard.check_write(github_guard.EDIT_PR)
     try:
         pr = gh_repo.get_pull(pr_number)
         pr.edit(
@@ -2748,6 +2758,7 @@ async def _verify_and_report(gh_repo, pr_number: int, branch_name: str, path: st
         logger.warning("Could not add verification results to PR #%s: %s", pr_number, e)
     status_error = None
     if result.head_sha:
+        github_guard.check_write(github_guard.CREATE_STATUS)
         state, description = verification.commit_status(result)
         try:
             gh_repo.get_commit(result.head_sha).create_status(
@@ -2912,6 +2923,7 @@ def _hold_pr_for_human(pr, violations: list[str]) -> None:
 
     labels = {getattr(l, "name", l) for l in (getattr(pr, "labels", None) or [])}
     if change_limits.NEEDS_HUMAN_LABEL not in labels:
+        github_guard.check_write(github_guard.LABEL_PR)
         try:
             pr.add_to_labels(change_limits.NEEDS_HUMAN_LABEL)
         except Exception as e:
@@ -2921,11 +2933,13 @@ def _hold_pr_for_human(pr, violations: list[str]) -> None:
         body, change_limits.render_pr_section(violations)
     )
     if new_body != body:
+        github_guard.check_write(github_guard.EDIT_PR)
         try:
             pr.edit(body=new_body)
         except Exception as e:
             logger.warning("Could not list change limits on PR #%s: %s", pr.number, e)
     if getattr(pr, "draft", None) is False:
+        github_guard.check_write(github_guard.CONVERT_TO_DRAFT)
         try:
             pr.convert_to_draft()
         except Exception as e:
@@ -3156,6 +3170,7 @@ async def implementer_node(state: AgentState):
                     body, change_limits.render_pr_section(violations)
                 )
                 extra["draft"] = True
+            github_guard.check_write(github_guard.CREATE_PULL)
             pr = gh_repo.create_pull(
                 title=f"Implement Issue #{issue_number}",
                 body=body,
@@ -3194,6 +3209,7 @@ async def implementer_node(state: AgentState):
             branch_name,
         )
         if committed:
+            github_guard.check_write(github_guard.COMMENT)
             gh_repo.get_pull(pr_number).create_issue_comment(
                 f"I pushed a fix for the Maintainer feedback (Iteration {iteration})."
             )
@@ -3362,6 +3378,7 @@ def _request_human_review(gh_repo, pr, issue_number) -> list[str]:
     author = getattr(getattr(pr, "user", None), "login", None)
     reviewers = [login for login in dict.fromkeys(logins) if login != author]
     if reviewers:
+        github_guard.check_write(github_guard.REQUEST_REVIEW)
         try:
             pr.create_review_request(reviewers=reviewers)
         except Exception as e:
@@ -3374,6 +3391,7 @@ def _merge_pr(pr, pr_number: int, head_sha: str) -> None:
     """Merge exactly ``head_sha`` (the commit that was reviewed and, under
     MERGE_POLICY=ci, checked); GitHub refuses if the head has moved since.
     Raises PipelineAbortError when GitHub does not merge the PR."""
+    github_guard.check_write(github_guard.MERGE_PR)
     try:
         result = pr.merge(commit_message=f"Merged PR #{pr_number}", sha=head_sha)
     except Exception as e:
@@ -3680,6 +3698,7 @@ async def maintainer_node(state: AgentState):
     merge_status = "approved" if is_approved else "changes_requested"
     if pr is not None:
         commented = False
+        github_guard.check_write(github_guard.COMMENT)
         try:
             pr.create_issue_comment(f"**Maintainer Review:** {review_text}")
             commented = True
