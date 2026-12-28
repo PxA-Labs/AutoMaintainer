@@ -1,0 +1,11 @@
+// AWS Amplify build settings for the dashboard (static Next.js export).
+// Set the app's root directory to `dashboard/`. Build values such as
+// NEXT_PUBLIC_SUPABASE_URL are set in the Amplify console or CLI, not here.
+{
+  "name": "automaintainer-dashboard",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build",
+    "output_directory": "out"
+  }
+}
