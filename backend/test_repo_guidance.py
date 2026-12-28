@@ -261,9 +261,10 @@ async def test_no_guidance_files_leave_implementer_prompt_unchanged(monkeypatch)
     }
     with contextlib.suppress(Exception):
         await agents.implementer_node(state)
+    file_block = agents.untrusted_block("app.py", "x = 1\n")
     assert seen["user"] == (
         f"Task:\n{agents.untrusted_block('task', state['idea'])}\n\n"
         "Repository file: app.py\n\n"
-        f"Current file contents:\n{agents.untrusted_block('app.py', 'x = 1\n')}\n\n"
+        f"Current file contents:\n{file_block}\n\n"
         "Maintainer feedback:\nNo feedback; implement the task."
     )
