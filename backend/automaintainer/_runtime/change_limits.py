@@ -74,10 +74,11 @@ DEFAULT_MAX_LINES = 500
 # that by putting the root last on ``sys.path``
 # (verification.PYTEST_LAUNCHER). No default protects a custom
 # ``test_command``: a repository that sets one should deny its entry point
-# (a script, a Makefile) with ``change_limits.deny``. A repository that wants the agent to edit one of
-# these files lists it under ``change_limits.allow`` in its base-branch
-# ``.automaintainer.yml``, except the ``HARDLINE`` paths below (workflows,
-# ``.env*``, ``*.pem``, ``*.key`` and others), which ``allow`` cannot exempt.
+# (a script, a Makefile) with ``change_limits.deny``. A repository that
+# wants the agent to edit one of these files lists it under
+# ``change_limits.allow`` in its base-branch ``.automaintainer.yml``,
+# except the ``HARDLINE`` paths below (workflows, ``.env*``, ``*.pem``,
+# ``*.key`` and others), which ``allow`` cannot exempt.
 DEFAULT_DENYLIST = (
     ".github/workflows/**",
     "Dockerfile*",
