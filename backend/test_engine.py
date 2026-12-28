@@ -926,6 +926,7 @@ async def test_run_agent_loop_parity_with_the_previous_loop(monkeypatch):
         "pr_number": 0,
         "branch_name": "",
         "merge_status": "",
+        "estimated_cost_microusd": 0,
     }
     assert _summarise(db.writes) == EXPECTED_WRITES
     assert {w[2]["run_id"] for w in db.writes if w[0] == "logs"} == {"r1"}

@@ -574,10 +574,8 @@ def _task_world(monkeypatch, fake_redis, result):
         return None
 
     async def loop(repo_name, target_issue=None, run_id=None, **kwargs):
-        # The run spent money: the reservation is settled to the actual cost.
-        await _call(spend.reserve, run_id, None, 40_000)
-        await _call(spend.settle, run_id, None, 40_000, 25_001)
-        return result
+        # _run_pipeline reports what the run spent in its result.
+        return {**result, "estimated_cost_microusd": 25_001}
 
     monkeypatch.setattr(tasks, "_fetch_run_status", lambda rid: "queued")
     monkeypatch.setattr(tasks, "update_run_status", noop)
@@ -616,3 +614,94 @@ def test_tasks_records_estimated_cost_cents(
     assert event["metadata"]["estimated_cost_usd"] == pytest.approx(0.025001)
     (started,) = [e for e in events if e["event_type"] == "agent_run_started"]
     assert started.get("estimated_cost_cents", 0) == 0
+
+
+# --- review fixes -----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_tool_path_failure_after_reserve_charges_one_call_not_two(
+    monkeypatch, fake_redis
+):
+    monkeypatch.setenv("PER_RUN_COST_CAP_USD", "10")
+    _fake_mcp(monkeypatch)
+    monkeypatch.setattr(agents, "active_engine", lambda: None)
+    monkeypatch.setattr(agents, "_save_checkpoint", AsyncMock())
+
+    class Manager:
+        async def execute_with_retry(self, fn, estimated_tokens=0):
+            raise RuntimeError("tool path failed")
+
+    async def get_manager():
+        return Manager()
+
+    async def plain(system_prompt, user_prompt, estimated_tokens=2000):
+        # What run_llm does: reserve, then settle to the actual cost.
+        r = await agents._reserve_spend(RUN, LARGE, 6, estimated_tokens)
+        await agents._settle_spend(RUN, r, 500)
+        return "fallback answer"
+
+    monkeypatch.setattr(agents, "get_rate_limit_manager", get_manager)
+    monkeypatch.setattr(agents, "run_llm", plain)
+    token = agents.current_run_id.set(RUN)
+    try:
+        out = await agents.run_llm_with_tools("sys", "usr")
+    finally:
+        agents.current_run_id.reset(token)
+    assert out == "fallback answer"
+    assert fake_redis.store[RUN_KEY] == 500
+
+
+@pytest.mark.asyncio
+async def test_settle_after_midnight_uses_the_reserved_org_key(monkeypatch, fake_redis):
+    monkeypatch.setenv("PER_ORG_DAILY_COST_CAP_USD", "1")
+
+    class FakeDatetime(datetime):
+        current = datetime(2026, 12, 29, 23, 59, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr(spend, "datetime", FakeDatetime)
+    keys = await _call(spend.reserve, RUN, ORG, 500_000)
+    FakeDatetime.current = datetime(2026, 12, 30, 0, 1, tzinfo=timezone.utc)
+    await _call(spend.settle, RUN, ORG, 500_000, 100_000, keys)
+    assert fake_redis.store == {f"spend:org:{ORG}:20261229": 100_000}
+
+
+@pytest.mark.asyncio
+async def test_non_redis_error_in_reserve_fails_closed(monkeypatch, fake_redis):
+    monkeypatch.setenv("PER_RUN_COST_CAP_USD", "1")
+
+    def boom(*a, **k):
+        raise ValueError("bad REDIS_URL")
+
+    monkeypatch.setattr(fake_redis, "eval", boom)
+    with pytest.raises(spend.SpendCapExceeded):
+        await _call(spend.reserve, RUN, None, 1)
+    assert spend.cap_hit(RUN)
+
+
+def test_spend_redis_client_sets_timeouts(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(spend, "_redis_client", None)
+    monkeypatch.setattr(
+        spend.redis.Redis,
+        "from_url",
+        classmethod(lambda cls, url, **kw: seen.update(kw) or object()),
+    )
+    spend.get_redis_client()
+    monkeypatch.setattr(spend, "_redis_client", None)
+    assert seen["socket_timeout"] and seen["socket_connect_timeout"]
+
+
+@pytest.mark.asyncio
+async def test_run_pipeline_forgets_spend_state_and_reports_cost(
+    monkeypatch, abort_world
+):
+    await _call(spend.settle, RUN, None, 0, 1234)
+    spend._cap_hit.add(RUN)
+    result = await _run(AbortingGraph(7))
+    assert result["estimated_cost_microusd"] == 1234
+    assert RUN not in spend._run_cost and RUN not in spend._cap_hit
