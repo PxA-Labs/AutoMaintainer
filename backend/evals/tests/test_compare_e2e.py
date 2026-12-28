@@ -72,8 +72,8 @@ def test_compare_e2e_reports():
     assert out["mcnemar_exact_p"] == pytest.approx(0.625)
     assert out["risk_difference"] == pytest.approx(2 / 6, abs=1e-4)
     assert out["discordant_odds_ratio"] == pytest.approx(3.0)
-    assert out["a"]["cost_per_resolved_usd"] == pytest.approx(0.02, abs=1e-6)
-    assert out["b"]["cost_per_resolved_usd"] == pytest.approx(0.36 / 14, abs=1e-6)
+    assert out["a"]["cost_per_resolved_run_usd"] == pytest.approx(0.02, abs=1e-6)
+    assert out["b"]["cost_per_resolved_run_usd"] == pytest.approx(0.36 / 14, abs=1e-6)
     note = out["note"].lower()
     assert "small" in note and "no difference" in note
     assert out["uncontrolled_settings"] == {}
@@ -88,10 +88,10 @@ def test_cost_per_resolved_is_none_when_a_cost_is_missing_or_nothing_resolved():
     a = _report(A_COUNTS)
     a["pipeline"]["runs"][0]["cost_usd"] = None
     out = compare.compare(a, _report(B_COUNTS))
-    assert out["a"]["cost_per_resolved_usd"] is None
+    assert out["a"]["cost_per_resolved_run_usd"] is None
     none_resolved = _report({t: 0 for t in A_COUNTS})
     out = compare.compare(none_resolved, _report(B_COUNTS))
-    assert out["a"]["cost_per_resolved_usd"] is None
+    assert out["a"]["cost_per_resolved_run_usd"] is None
 
 
 def test_odds_ratio_is_none_without_only_a_tasks():
@@ -145,3 +145,10 @@ def test_compare_cli_refuses_with_exit_2(tmp_path, capsys):
     pb.write_text(json.dumps(_report(B_COUNTS, taskset_hash="h2")), encoding="utf-8")
     assert compare.main([str(pa), str(pb)]) == 2
     assert "cannot compare" in capsys.readouterr().err
+
+
+def test_compare_refuses_an_arm_with_no_runs():
+    empty = _report(A_COUNTS)
+    empty["pipeline"]["runs"] = []
+    with pytest.raises(compare.ComparisonError, match="no pipeline runs"):
+        compare.compare(empty, _report(B_COUNTS))

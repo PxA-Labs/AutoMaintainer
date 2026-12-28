@@ -30,6 +30,8 @@ from .stats import (
 _CONTROLLED = ("mode", "model", "temperature", "seed", "timeout_s")
 _ENGINE = ("merge_policy", "reviewer_backend")
 _E2E_NOTE = (
+    "A task is resolved in an arm on a strict majority of its repeats, so a tie "
+    "(for example 1 of 2) counts as unresolved. "
     "n is small; a p-value of 0.05 or more is not evidence of no difference, "
     "and no significance is claimed (docs/EVALS.md)."
 )
@@ -77,6 +79,8 @@ def _uncontrolled(meta_a: dict, meta_b: dict) -> dict:
 
 def _compare_e2e(a: dict, b: dict) -> dict:
     (runs_a, by_a), (runs_b, by_b) = _e2e_arm(a), _e2e_arm(b)
+    if not runs_a or not runs_b:
+        raise ComparisonError("an e2e report has no pipeline runs")
     errored = sorted({r["id"] for r in runs_a + runs_b if r.get("error")})
     if errored:
         raise ComparisonError(f"runs contain harness errors for {errored}")
@@ -96,7 +100,7 @@ def _compare_e2e(a: dict, b: dict) -> dict:
             "resolved": k,
             "ci95": [round(x, 4) for x in wilson_interval(k, n)],
             "pooled_run_rate": round(sum(r["resolved"] for r in runs) / len(runs), 4),
-            "cost_per_resolved_usd": _cost_per_resolved(runs),
+            "cost_per_resolved_run_usd": _cost_per_resolved(runs),
         }
 
     ratio = discordant_odds_ratio(len(only_a), len(only_b))
