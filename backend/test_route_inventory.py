@@ -146,6 +146,11 @@ TENANT = {
         f"/repositories/{t.repository_id}/merge-policy",
         {"json": {"merge_policy": "human"}},
     ),
+    ("PUT", "/repositories/{repository_id}/pause"): lambda t: (
+        "put",
+        f"/repositories/{t.repository_id}/pause",
+        {"json": {"action": "pause"}},
+    ),
 }
 
 # Authenticated routes that accept no foreign identifier: they act on the
@@ -159,6 +164,9 @@ ORG_SCOPED = {
         "rate-limited per user and per org."
     ),
     ("POST", "/github/app/install-url"): "Admin; state bound to caller and org.",
+    ("PUT", "/organizations/pause"): (
+        "Admin; the organization is the caller's, never taken from the body."
+    ),
     ("POST", "/github/installations/claim"): (
         "Admin; the installation must be accessible to the caller's GitHub "
         "token and owned by its account (verified with GitHub). One linked to "
@@ -183,6 +191,8 @@ ADMIN_ONLY = [
         f"/repositories/{REPO_A['id']}/merge-policy",
         {"json": {"merge_policy": "human"}},
     ),
+    ("put", f"/repositories/{REPO_A['id']}/pause", {"json": {"action": "pause"}}),
+    ("put", "/organizations/pause", {"json": {"action": "pause"}}),
     ("post", "/stop", {}),  # bulk stop: every run in the org
     ("post", "/github/installations/claim", {"json": {"installation_id": 1}}),
     ("post", "/github/app/install-url", {}),

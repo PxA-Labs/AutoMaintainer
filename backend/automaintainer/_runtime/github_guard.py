@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import NoReturn, Optional
 
-from . import change_limits
+from . import change_limits, pause
 
 CREATE_BRANCH = "create_branch"
 COMMIT_FILE = "commit_file"
@@ -48,11 +48,11 @@ _ALLOWED = frozenset(
 )
 
 
-def _abort(message: str) -> NoReturn:
+def _abort(message: str, code: str = "HARDLINE_ACTION") -> NoReturn:
     # Imported here: agents imports this module, so a top-level import cycles.
     from .agents import AgentPhase, PipelineAbortError
 
-    raise PipelineAbortError("HARDLINE_ACTION", message, AgentPhase.SYSTEM)
+    raise PipelineAbortError(code, message, AgentPhase.SYSTEM)
 
 
 def check_write(
@@ -73,3 +73,8 @@ def check_write(
         _abort(f"`{path}` is a hardline path and may not be committed.")
     elif action not in _ALLOWED:
         _abort(f"Unknown GitHub write action `{action}`.")
+    reason = pause.check_run_write(action == MERGE_PR)
+    if reason:
+        if reason.startswith(pause.FROZEN):
+            _abort(f"Merge refused: {reason}.", "MERGES_FROZEN")
+        _abort(f"Run paused: {reason}.", "RUN_PAUSED")

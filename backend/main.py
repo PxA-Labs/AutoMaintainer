@@ -16,7 +16,8 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from automaintainer._runtime import pause
 from github import Github, GithubException, UnknownObjectException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -813,6 +814,17 @@ async def start_agents(
     except Exception as e:
         raise internal_error(500, "Repository validation failed", e)
 
+    # A paused repository or organization starts no run. A read error is a
+    # 503: the run is not started on an unknown state.
+    try:
+        paused = await asyncio.to_thread(pause.pause_state, repository_id)
+    except Exception as e:
+        raise internal_error(503, "Pause state could not be read", e)
+    if paused:
+        return JSONResponse(
+            status_code=409, content={"detail": paused, "code": "RUN_PAUSED"}
+        )
+
     # Without a worker the task would wait in the broker indefinitely and the
     # run would stay "queued". Checked before the run row is created.
     # The body keeps FastAPI's `detail` (the dashboard shows it) and adds a
@@ -1297,6 +1309,83 @@ async def put_repository_merge_policy(
     else:  # Unchanged here (or by a concurrent identical request).
         last_change = await _latest_merge_policy_change(sb, repository_id, org_id)
     return _merge_policy_view(repository, user.get("role"), last_change)
+
+
+class PauseUpdate(BaseModel):
+    action: Literal["pause", "unpause", "freeze_merges", "unfreeze_merges"]
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+async def _set_pause(
+    user: dict, repository_id: Optional[int], payload: PauseUpdate
+) -> dict:
+    """Pause or unpause (or freeze or unfreeze merges), audited by the
+    set_pause_state function. Org owners and admins only."""
+    from agents import supabase as agents_supabase
+
+    sb = agents_supabase
+    if not sb:
+        raise HTTPException(status_code=503, detail="Database not configured")
+    # Checked before the lookup, so a non-admin learns nothing about ids.
+    if user.get("role") not in ADMIN_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Only organization owners and admins can pause runs",
+        )
+    org_id = user["org_id"]
+    if repository_id is not None:
+        await _org_repository(sb, repository_id, org_id)
+    action = payload.action
+    try:
+        result = await asyncio.to_thread(
+            lambda: sb.rpc(
+                "set_pause_state",
+                {
+                    "p_org_id": org_id,
+                    "p_repository_id": repository_id,
+                    "p_action": action,
+                    "p_reason": payload.reason,
+                    # The token's user, never a value from the request.
+                    "p_changed_by": user["user_id"],
+                },
+            ).execute()
+        )
+    except Exception as exc:
+        if getattr(exc, "code", None) == "P0002":
+            raise HTTPException(status_code=404, detail="Repository not found")
+        logger.exception("Could not change the pause state (%s)", action)
+        raise HTTPException(
+            status_code=500, detail="Could not change the pause state"
+        ) from None
+    logger.info(
+        "%s for repository %s in org %s by user %s",
+        action,
+        repository_id,
+        org_id,
+        user.get("user_id"),
+    )
+    state = getattr(result, "data", None)
+    # No data: it was already in that state, and nothing was written.
+    return {"changed": bool(state), "state": state}
+
+
+@app.put("/repositories/{repository_id}/pause")
+async def put_repository_pause(
+    repository_id: int,
+    payload: PauseUpdate,
+    user: dict = Depends(get_current_user),
+):
+    """Pause or unpause a repository's runs, or freeze or unfreeze its merges."""
+    return await _set_pause(user, repository_id, payload)
+
+
+@app.put("/organizations/pause")
+async def put_organization_pause(
+    payload: PauseUpdate, user: dict = Depends(get_current_user)
+):
+    """Pause or unpause every run of the caller's organization (taken from
+    the token), or freeze or unfreeze its merges."""
+    return await _set_pause(user, None, payload)
 
 
 @app.post("/stop")
