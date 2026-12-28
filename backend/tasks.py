@@ -63,6 +63,7 @@ except ImportError:
 from supabase import create_client, Client
 
 from agents import run_agent_loop, broadcast_log
+from automaintainer._runtime import pause
 from github_app import sync_installation_repositories
 from observability import record_agent_run_complete
 from telemetry_metrics import MetricsEmitter
@@ -867,6 +868,10 @@ def start_agent_task(run_id: str, config_payload: dict) -> dict:
         trigger_source=config_payload.get("trigger_source"),
         trigger_github_id=config_payload.get("trigger_github_id"),
     )
+
+    reason = pause.pause_state(kwargs["repository_id"], kwargs["org_id"])
+    if reason:
+        return {"success": False, "paused": True, "error": reason}
 
     if CELERY_AVAILABLE and is_redis_available():
         async_result = run_agent_loop_task.delay(**kwargs)

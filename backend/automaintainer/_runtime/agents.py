@@ -69,7 +69,7 @@ from .events import (
     CompositeEmitter,
 )
 
-from . import github_guard
+from . import github_guard, pause
 
 # Rate limiting
 from .rate_limiter import get_rate_limit_manager, run_llm_with_rate_limit
@@ -4571,7 +4571,13 @@ async def _run_pipeline_body(
     final_state: dict | None = None
     stop_token = _run_should_stop.set(should_stop)
     org_token = None
+    pause_token = pause.bind_run(repository_id)
     try:
+        # A run queued before a pause ends here with no LLM spend and no writes.
+        if paused := await asyncio.to_thread(pause.pause_state, repository_id):
+            return await _fail_run(
+                run_id, "RUN_PAUSED", paused, AgentPhase.SYSTEM, None
+            )
         if spend.caps()[1] is not None:
             org = await _spend_org_id(repository_id)
             if org is None:
@@ -4649,5 +4655,6 @@ async def _run_pipeline_body(
         raise
     finally:
         _run_should_stop.reset(stop_token)
+        pause.reset(pause_token)
         if org_token is not None:
             spend.org_id.reset(org_token)

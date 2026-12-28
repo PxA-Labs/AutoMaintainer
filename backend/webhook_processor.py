@@ -106,6 +106,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import worker_probe
+from automaintainer._runtime import pause
 from celery_app import celery_app
 from github_app import invalidate_installation_tokens, sync_installation_repositories
 
@@ -245,6 +246,13 @@ def _github_id(value) -> Optional[int]:
     return None
 
 
+def _refuse_if_paused(repository_id, org_id) -> None:
+    # A read error propagates, so process_event retries as for any exception.
+    reason = pause.pause_state(repository_id, org_id)
+    if reason:
+        raise Ignored(f"repository paused: {reason}")
+
+
 def _start_label_run(sb, event: dict) -> None:
     """issues.labeled: start a run when the trigger label was added."""
     label = trigger_label()
@@ -294,6 +302,7 @@ def _start_label_run(sb, event: dict) -> None:
             installation_id,
         )
         raise Ignored(f"repository {repository_id} is not registered")
+    _refuse_if_paused(repository_id, org_id)
     repo_name = repository["full_name"]
     installation = _get_installation(sb, installation_id, org_id)
     if not installation or installation.get("suspended_at"):
@@ -359,6 +368,8 @@ def _queue_run(
     """Create and enqueue the run as POST /start does; return its id."""
     from tasks import log_run_event, run_agent_loop_task
 
+    # A pause can land between _start_label_run's check and here.
+    _refuse_if_paused(repository_id, org_id)
     run_id = str(uuid.uuid4())
     now = _now()
     try:

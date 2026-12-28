@@ -213,6 +213,36 @@
         "title": "MergePolicyUpdate",
         "type": "object"
       },
+      "PauseUpdate": {
+        "properties": {
+          "merges_only": {
+            "default": false,
+            "title": "Merges Only",
+            "type": "boolean"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "paused"
+        ],
+        "title": "PauseUpdate",
+        "type": "object"
+      },
       "ProposeChangesRequest": {
         "properties": {
           "changes": {
@@ -710,6 +740,61 @@
           }
         },
         "summary": "Healthz Supabase"
+      }
+    },
+    "/organizations/pause": {
+      "put": {
+        "description": "Pause or unpause every run of the caller's organization (taken from\nthe token), or freeze or unfreeze its merges.",
+        "operationId": "put_organization_pause_organizations_pause_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Organization Pause"
       }
     },
     "/repo/{repo_name}/file": {
@@ -1403,6 +1488,70 @@
           }
         },
         "summary": "Get Repository Merge Policy History"
+      }
+    },
+    "/repositories/{repository_id}/pause": {
+      "put": {
+        "description": "Pause or unpause a repository's runs, or freeze or unfreeze its merges.",
+        "operationId": "put_repository_pause_repositories__repository_id__pause_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "title": "Repository Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Repository Pause"
       }
     },
     "/runs": {
