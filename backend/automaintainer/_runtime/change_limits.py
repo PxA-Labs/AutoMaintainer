@@ -75,7 +75,8 @@ DEFAULT_MAX_LINES = 500
 # should deny its entry point (a script, a Makefile) with
 # ``change_limits.deny``. A repository that wants the agent to edit one of
 # these files lists it under ``change_limits.allow`` in its base-branch
-# ``.automaintainer.yml``.
+# ``.automaintainer.yml``, except the ``HARDLINE`` paths below (workflows,
+# ``.env*``, ``*.pem``, ``*.key`` and others), which ``allow`` cannot exempt.
 DEFAULT_DENYLIST = (
     ".github/workflows/**",
     "Dockerfile*",

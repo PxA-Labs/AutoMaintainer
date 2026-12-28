@@ -2643,7 +2643,9 @@ async def pm_node(state: AgentState):
         # issue stays open when the PM declines it.
         closing = not is_approved and not target_issue
         if closing:
-            github_guard.check_write(github_guard.CLOSE_ISSUE, agent_opened=True)
+            github_guard.check_write(
+                github_guard.CLOSE_ISSUE, agent_opened=not target_issue
+            )
         try:
             gh_repo = gh.get_repo(repo)
             issue = gh_repo.get_issue(number=issue_number)
