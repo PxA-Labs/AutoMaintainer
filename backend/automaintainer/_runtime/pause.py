@@ -17,6 +17,7 @@ from typing import Optional
 
 logger = logging.getLogger("pause")  # legacy name, kept for log filters
 
+FROZEN = "merges are frozen"  # reason prefix: the guard maps it to MERGES_FROZEN
 _COLUMNS = "paused_at, pause_reason, merges_frozen_at"
 _REPO_COLUMNS = _COLUMNS + ", org_id"
 # The (repository_id, org_id) of the run on this task; set by _run_pipeline.
@@ -41,13 +42,14 @@ def _reason(row: dict, what: str, for_merge: bool) -> Optional[str]:
             f": {row['pause_reason']}" if row.get("pause_reason") else ""
         )
     if for_merge and row.get("merges_frozen_at"):
-        return f"merges are frozen for the {what}"
+        return f"{FROZEN} for the {what}"
     return None
 
 
 def _read(client, table: str, columns: str, key):
-    res = client.table(table).select(columns).eq("id", key).maybe_single().execute()
-    return (res.data if res else None) or {}
+    data = client.table(table).select(columns).eq("id", key).limit(1).execute().data
+    row = data[0] if isinstance(data, list) and data else None
+    return row if isinstance(row, dict) else {}
 
 
 def pause_state(
@@ -65,7 +67,7 @@ def pause_state(
     if _flag("AUTOMAINTAINER_PAUSED"):
         return "the deployment is paused"
     if for_merge and _flag("AUTOMAINTAINER_MERGES_FROZEN"):
-        return "merges are frozen for the deployment"
+        return f"{FROZEN} for the deployment"
     if repository_id is None:
         return None
     from . import agents  # imported here: agents imports the guard, which imports this

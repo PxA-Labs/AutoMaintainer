@@ -73,10 +73,8 @@ def check_write(
         _abort(f"`{path}` is a hardline path and may not be committed.")
     elif action not in _ALLOWED:
         _abort(f"Unknown GitHub write action `{action}`.")
-    reason = pause.check_run_write(False)
+    reason = pause.check_run_write(action == MERGE_PR)
     if reason:
-        _abort(f"Run paused: {reason}.", "RUN_PAUSED")
-    if action == MERGE_PR:
-        reason = pause.check_run_write(True)
-        if reason:
+        if reason.startswith(pause.FROZEN):
             _abort(f"Merge refused: {reason}.", "MERGES_FROZEN")
+        _abort(f"Run paused: {reason}.", "RUN_PAUSED")

@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 import agents
 import main
-import tasks
 from automaintainer._runtime import github_guard as guard
 from automaintainer._runtime import pause
 from automaintainer._runtime.agents import PipelineAbortError
@@ -335,27 +334,15 @@ def test_label_trigger_still_queues_when_not_paused(monkeypatch, trigger):
     trigger.task.apply_async.assert_called_once()
 
 
-def test_start_agent_task_does_not_enqueue_while_paused(monkeypatch):
-    use_db(monkeypatch, FakeSB([repo_row(42, paused_at=PAUSED)], [org_row()]))
-    monkeypatch.setattr(tasks, "is_redis_available", lambda: True)
-    monkeypatch.setattr(tasks, "CELERY_AVAILABLE", True)
-    delay = MagicMock()
-    monkeypatch.setattr(tasks.run_agent_loop_task, "delay", delay)
+def test_merge_pr_refuses_while_paused(monkeypatch, bound):
+    use_db(monkeypatch, FakeSB([repo_row(REPO_ID, paused_at=PAUSED)], [org_row()]))
+    pr = MagicMock()
 
-    outcome = tasks.start_agent_task(
-        "run-1",
-        {
-            "repo_name": "org/repo",
-            "org_id": "org-1",
-            "user_id": "user-1",
-            "repository_id": 42,
-            "github_installation_id": 99,
-        },
-    )
+    with pytest.raises(PipelineAbortError) as caught:
+        agents._merge_pr(pr, 1, "sha")
 
-    delay.assert_not_called()
-    assert outcome["success"] is False
-    assert outcome["paused"] is True
+    assert caught.value.error_code == "RUN_PAUSED"
+    pr.merge.assert_not_called()
 
 
 # --- Admin routes ---------------------------------------------------------------
