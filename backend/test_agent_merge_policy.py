@@ -20,7 +20,9 @@ WRITER = "octo-writer"
 WRITER_ID = user_id(WRITER)
 
 
-def _setup(monkeypatch, review=APPROVE, statuses=(), check_runs=(), assignees=()):
+def _setup(
+    monkeypatch, review=APPROVE, statuses=(VERIFIED,), check_runs=(), assignees=()
+):
     monkeypatch.setattr(agents, "supabase", None)
     pr = MagicMock()
     pr.number = 7
@@ -111,7 +113,7 @@ async def test_unknown_policy_falls_back_to_human(monkeypatch):
 @pytest.mark.asyncio
 async def test_ci_policy_does_not_merge_without_checks(monkeypatch):
     monkeypatch.setenv("MERGE_POLICY", "ci")
-    repo, pr, _ = _setup(monkeypatch)
+    repo, pr, _ = _setup(monkeypatch, statuses=())
     result = await agents.maintainer_node(_state())
     pr.merge.assert_not_called()
     assert result["merge_status"] == "awaiting_human_review"
