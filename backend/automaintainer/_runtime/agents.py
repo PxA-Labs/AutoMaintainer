@@ -88,6 +88,7 @@ from .github_app import (
 # reads a process global or the environment falls back to that behaviour
 # when no engine is active (run_agent_loop, the API and Celery path).
 from automaintainer.context import active_config, active_engine
+from . import spend
 
 current_run_id = ContextVar("current_run_id")
 current_emitter: ContextVar[Optional[EventEmitter]] = ContextVar(
@@ -1386,6 +1387,38 @@ async def _engine_llm_call(
     return await manager.execute_with_retry(_call, estimated_tokens=estimated_tokens)
 
 
+def _tokens(chars: int) -> int:
+    # shortcut: chars/3 errs high so a cap fires early; the plain LLM paths
+    # return no usage. Upgrade when rate_limiter returns real token counts.
+    return -(-chars // 3)
+
+
+async def _reserve_spend(run_id, model, prompt_chars, estimated_tokens) -> tuple:
+    """Reserve one call's estimated cost (spend.reserve); (0, None) outside a
+    run. Returns (reserved, keys) for _settle_spend. Raises SpendCapExceeded.
+    A caller whose call fails must settle with actual=0 to release it."""
+    if not run_id:
+        return 0, None
+    reserved = spend.estimate_cost_microusd(
+        model, _tokens(prompt_chars), estimated_tokens
+    )
+    keys = await asyncio.to_thread(
+        spend.reserve, run_id, spend.org_id.get(None), reserved
+    )
+    return reserved, keys
+
+
+async def _settle_spend(run_id, reservation, actual) -> None:
+    if not run_id:
+        return
+    reserved, keys = reservation
+    await asyncio.to_thread(
+        spend.settle, run_id, spend.org_id.get(None), reserved, actual, keys
+    )
+    if spend.cap_hit(run_id):
+        await _save_checkpoint(run_id, spend_cap_hit=True)
+
+
 async def run_llm(
     system_prompt: str, user_prompt: str, estimated_tokens: int = 2000
 ) -> str:
@@ -1394,21 +1427,36 @@ async def run_llm(
     Uses the RateLimitManager (the running engine's, else the process one)
     for multi-key rotation and token bucket limiting.
     """
+    run_id = current_run_id.get(None)
+    model = _routed_model(_llm_role.get())
+    prompt_chars = len(system_prompt) + len(user_prompt)
+    reservation = await _reserve_spend(run_id, model, prompt_chars, estimated_tokens)
     try:
-        model = _routed_model(_llm_role.get())
         engine = active_engine()
         if engine is not None and engine.llm is not None:
-            return await _engine_llm_call(
+            out = await _engine_llm_call(
                 engine.llm, model, system_prompt, user_prompt, estimated_tokens
             )
-        return await run_llm_with_rate_limit(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            model=model,
-            estimated_tokens=estimated_tokens,
+        else:
+            out = await run_llm_with_rate_limit(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model=model,
+                estimated_tokens=estimated_tokens,
+            )
+        actual = spend.estimate_cost_microusd(
+            model, _tokens(prompt_chars), _tokens(len(out))
         )
+        await _settle_spend(run_id, reservation, actual)
+        reservation = None
+        return out
     except Exception as e:
-        run_id = current_run_id.get(None)
+        if reservation:
+            # The call failed and spent nothing: release the reservation.
+            try:
+                await _settle_spend(run_id, reservation, 0)
+            except Exception:
+                logger.exception("Could not release the spend reservation")
         if run_id:
             await emit_event(
                 ErrorEvent(
@@ -1488,9 +1536,13 @@ async def run_llm_with_tools(
             return await run_llm(
                 system_prompt, user_prompt, estimated_tokens=estimated_tokens
             )
+        except spend.SpendCapExceeded:
+            raise
         except Exception as e:
             raise LLMExecutionError(f"LLM execution failed: {e}") from e
     role = _llm_role.get()
+    run_id = current_run_id.get(None)
+    reservation = None
     try:
         from mcp.client.stdio import stdio_client, StdioServerParameters
         from mcp.client.session import ClientSession
@@ -1500,6 +1552,13 @@ async def run_llm_with_tools(
 
         cmd = "gitnexus.cmd" if platform.system() == "Windows" else "gitnexus"
         server_params = StdioServerParameters(command=cmd, args=["mcp"])
+
+        model = _routed_model(role)
+        reservation = await _reserve_spend(
+            run_id, model, len(system_prompt) + len(user_prompt), estimated_tokens
+        )
+        reserved = reservation[0]
+        used = [0, 0]  # input and output tokens of the current attempt
 
         async with stdio_client(server_params) as (read, write):
             async with ClientSession(read, write) as session:
@@ -1531,6 +1590,7 @@ async def run_llm_with_tools(
 
                     final_res = None
                     start_t = time.time()
+                    used[:] = [0, 0]
 
                     async for chunk in agent.astream(
                         {
@@ -1564,6 +1624,10 @@ async def run_llm_with_tools(
                                     and msg.usage_metadata
                                 ):
                                     tokens = msg.usage_metadata.get("total_tokens", 0)
+                                    used[0] += msg.usage_metadata.get("input_tokens", 0)
+                                    used[1] += msg.usage_metadata.get(
+                                        "output_tokens", 0
+                                    )
                                     latency_ms = int((time.time() - start_t) * 1000)
                                     if run_id:
                                         await emit_event(
@@ -1587,10 +1651,29 @@ async def run_llm_with_tools(
                     )
                     return LLMResponse(content, finish_reason)
 
-                return await manager.execute_with_retry(
+                response = await manager.execute_with_retry(
                     _call_with_tools, estimated_tokens=estimated_tokens
                 )
+                # No usage reported: keep the reservation as the cost.
+                actual = (
+                    spend.estimate_cost_microusd(model, *used)
+                    if any(used)
+                    else reserved
+                )
+                await _settle_spend(run_id, reservation, actual)
+                reservation = None
+                return response
+    except spend.SpendCapExceeded:
+        raise
     except Exception as e:
+        if reservation:
+            # run_llm below reserves again; settle this attempt first, at the
+            # tokens it reported before failing (0 releases it entirely).
+            await _settle_spend(
+                run_id,
+                reservation,
+                spend.estimate_cost_microusd(model, *used) if any(used) else 0,
+            )
         err_str = str(e)
         if "RateLimitError" in err_str or "429" in err_str:
             print(
@@ -1607,6 +1690,8 @@ async def run_llm_with_tools(
             return await run_llm(
                 system_prompt, user_prompt, estimated_tokens=estimated_tokens
             )
+        except spend.SpendCapExceeded:
+            raise
         except Exception as e2:
             print(f"LLM execution completely failed: {e2}")
             run_id = current_run_id.get(None)
@@ -1631,6 +1716,12 @@ async def _llm_or_abort(phase: AgentPhase, system_prompt: str, user_prompt: str)
     role_token = _llm_role.set(_ROLE_OF_PHASE.get(phase))
     try:
         return await run_llm_with_tools(system_prompt, user_prompt)
+    except spend.SpendCapExceeded as e:
+        raise PipelineAbortError(
+            "SPEND_CAP_REACHED",
+            f"{phase.value.capitalize()} stopped: {e}.",
+            phase,
+        ) from e
     except LLMExecutionError as e:
         raise PipelineAbortError(
             "LLM_EXECUTION_FAILED",
@@ -3781,6 +3872,15 @@ async def maintainer_node(state: AgentState):
                 # change_limits.py: over-limit changes are for a human only.
                 should_merge, reason = False, "the change exceeds the change limits"
                 audit_reasons.append("change limits exceeded")
+            if should_merge and (
+                state.get("spend_cap_hit")
+                or checkpoint.get("spend_cap_hit")
+                or spend.cap_hit(run_id)
+            ):
+                # spend.cap_hit: this run's own calls may have crossed the cap
+                # after the checkpoint was loaded.
+                should_merge, reason = False, "the spend cap was reached"
+                audit_reasons.append("spend cap reached")
             if should_merge:
                 # Last, deterministic and outside the model's reach (#487):
                 # only a run caused by repository writers merges unattended.
@@ -4293,7 +4393,68 @@ def cancelled_result(final_state: Optional[dict]) -> dict:
     }
 
 
-async def _run_pipeline(
+async def _spend_org_id(repository_id) -> Optional[str]:
+    """The org of a repository (as the RAG scope lookup), None when unknown."""
+    sb = get_supabase()
+    if sb is None or repository_id is None:
+        return None
+    try:
+        rows = await asyncio.to_thread(
+            lambda: sb.table("repositories")
+            .select("org_id")
+            .eq("id", repository_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+    except Exception as e:
+        logger.warning(
+            "Could not look up the org of repository %s: %s", repository_id, e
+        )
+        return None
+    return rows[0]["org_id"] if rows else None
+
+
+async def _hold_pr_on_spend_cap(final_state: Optional[dict], run_id: str) -> None:
+    """The spend cap ended the run: keep the work on an open draft PR for a
+    human instead of dropping it. No LLM call is made (it would overspend)."""
+    from . import merge_audit
+
+    await _save_checkpoint(run_id, spend_cap_hit=True)
+    state = final_state or {}
+    pr_number = state.get("pr_number")
+    if not pr_number:
+        return
+    try:
+        pr = gh.get_repo(state["repo_name"]).get_pull(pr_number)
+        if getattr(pr, "merged", None) is True:
+            return
+        _hold_pr_for_human(pr, ["spend cap reached"])
+        await _record_merge_decision(
+            pr,
+            pr_number,
+            state.get("iteration", 0),
+            (await _effective_merge_policy()).policy,
+            merge_audit.HELD,
+            merge_audit.ACTOR_POLICY,
+            ["spend cap reached"],
+            state.get("verification"),
+        )
+    except Exception as e:
+        logger.warning("Could not hold PR #%s on the spend cap: %s", pr_number, e)
+
+
+async def _run_pipeline(graph, repo_name: str, *, run_id: str, **kwargs) -> dict:
+    """_run_pipeline_body plus the run's estimated cost (micro-USD) in the
+    result; forgets the run's spend state however the body ends."""
+    try:
+        result = await _run_pipeline_body(graph, repo_name, run_id=run_id, **kwargs)
+    finally:
+        cost = spend.take_run_cost_microusd(run_id)
+    return {**result, "estimated_cost_microusd": cost}
+
+
+async def _run_pipeline_body(
     graph,
     repo_name: str,
     *,
@@ -4409,7 +4570,18 @@ async def _run_pipeline(
     last_idx = 0
     final_state: dict | None = None
     stop_token = _run_should_stop.set(should_stop)
+    org_token = None
     try:
+        if spend.caps()[1] is not None:
+            org = await _spend_org_id(repository_id)
+            if org is None:
+                raise PipelineAbortError(
+                    "SPEND_CAP_REACHED",
+                    "The organization of this run is unknown, so its spend cap "
+                    "cannot be checked.",
+                    AgentPhase.SYSTEM,
+                )
+            org_token = spend.org_id.set(org)
         stream = graph.astream(initial_state, stream_mode="values")
         try:
             async for state in stream:
@@ -4458,6 +4630,8 @@ async def _run_pipeline(
         await _mark_run_cancelled_once(run_id, progress)
         return cancelled_result(final_state)
     except PipelineAbortError as e:
+        if e.error_code == "SPEND_CAP_REACHED":
+            await _hold_pr_on_spend_cap(final_state, run_id)
         return await _fail_run(run_id, e.error_code, str(e), e.phase, final_state)
     except Exception as e:
         # Any other node failure (GitHub API error, bug, ...) must still end the
@@ -4475,3 +4649,5 @@ async def _run_pipeline(
         raise
     finally:
         _run_should_stop.reset(stop_token)
+        if org_token is not None:
+            spend.org_id.reset(org_token)

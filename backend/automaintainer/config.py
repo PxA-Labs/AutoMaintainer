@@ -110,6 +110,8 @@ ENV_VARS: Mapping[str, str] = {
     "git_timeout_seconds": "GIT_TIMEOUT_SECONDS",
     "verify_changes": "VERIFY_CHANGES",
     "merge_policy": "MERGE_POLICY",
+    "per_run_cost_cap_usd": "PER_RUN_COST_CAP_USD",
+    "per_org_daily_cost_cap_usd": "PER_ORG_DAILY_COST_CAP_USD",
     "change_max_files": "CHANGE_LIMIT_MAX_FILES",
     "change_max_lines": "CHANGE_LIMIT_MAX_LINES",
     "forbidden_paths": "CHANGE_LIMIT_DENYLIST",
@@ -252,9 +254,11 @@ class AutoMaintainerConfig(BaseModel):
       extension point for when a second provider exists.
     - A command denylist: runners never use a shell and scrub the child
       environment, but have no per-command denylist to map to.
-    - A cost ceiling: the runtime has request and token rate budgets
-      (``groq_requests_per_minute``, ``groq_tokens_per_minute``), not a
-      cost meter.
+    - Cost: ``per_run_cost_cap_usd`` and ``per_org_daily_cost_cap_usd`` cap
+      the ESTIMATED spend (token counts times unconfirmed list prices, see
+      ``spend.py``), not a bill. They fail closed: a call that would pass a
+      cap, or that cannot be checked (Redis down), stops the run and holds
+      its PR for a human.
     - Hosting settings (Supabase, Redis/Celery, CORS, auth, the GitHub App
       install flow, the Web IDE): they configure the API and workers around
       the engine, not the engine.
@@ -322,6 +326,10 @@ class AutoMaintainerConfig(BaseModel):
     verify_changes: bool = True
     # Deployment ceiling; repositories may only be stricter.
     merge_policy: Literal["human", "ci", "auto"] = "human"
+    # Estimated LLM spend caps in USD (spend.py); None means no cap. The per-org
+    # cap is per UTC day and applies to every organization alike.
+    per_run_cost_cap_usd: Optional[PositiveFloat] = None
+    per_org_daily_cost_cap_usd: Optional[PositiveFloat] = None
 
     # --- Safety ----------------------------------------------------------------
     change_max_files: PositiveInt = 10

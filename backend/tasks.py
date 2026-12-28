@@ -455,6 +455,9 @@ def _execute_agent_run(
                 "error": f"Agent loop returned invalid result: {result!r}",
             }
 
+        cost_micro = result.get("estimated_cost_microusd", 0)
+        cost_cents, cost_usd = -(-cost_micro // 10_000), cost_micro / 1_000_000
+
         # Update status based on result
         outcome = result.get("status")
         if outcome not in ("completed", "cancelled"):
@@ -478,7 +481,8 @@ def _execute_agent_run(
                     user_id=user_id,
                     run_id=run_id,
                     event_type="agent_run_completed",
-                    metadata={"repo_name": repo_name},
+                    estimated_cost_cents=cost_cents,
+                    metadata={"repo_name": repo_name, "estimated_cost_usd": cost_usd},
                 )
             )
 
@@ -511,7 +515,12 @@ def _execute_agent_run(
                     user_id=user_id,
                     run_id=run_id,
                     event_type="agent_run_failed",
-                    metadata={"repo_name": repo_name, "error": error_msg},
+                    estimated_cost_cents=cost_cents,
+                    metadata={
+                        "repo_name": repo_name,
+                        "error": error_msg,
+                        "estimated_cost_usd": cost_usd,
+                    },
                 )
             )
 
