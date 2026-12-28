@@ -15,17 +15,17 @@ import os
 from contextvars import ContextVar
 from typing import Optional
 
-logger = logging.getLogger("pause")  # legacy name, kept for log filters
+logger = logging.getLogger(__name__)
 
 FROZEN = "merges are frozen"  # reason prefix: the guard maps it to MERGES_FROZEN
 _COLUMNS = "paused_at, pause_reason, merges_frozen_at"
 _REPO_COLUMNS = _COLUMNS + ", org_id"
-# The (repository_id, org_id) of the run on this task; set by _run_pipeline.
-_run_scope: ContextVar[Optional[tuple]] = ContextVar("pause_run_scope", default=None)
+# The repository id of the run on this task; set by _run_pipeline.
+_run_scope: ContextVar[Optional[int]] = ContextVar("pause_run_scope", default=None)
 
 
-def bind_run(repository_id: Optional[int], org_id: Optional[str] = None):
-    return _run_scope.set((repository_id, org_id))
+def bind_run(repository_id: Optional[int]):
+    return _run_scope.set(repository_id)
 
 
 def reset(token) -> None:
@@ -33,7 +33,7 @@ def reset(token) -> None:
 
 
 def _flag(name: str) -> bool:
-    return os.getenv(name, "").strip().lower() in ("1", "true", "yes")
+    return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _reason(row: dict, what: str, for_merge: bool) -> Optional[str]:
@@ -92,9 +92,8 @@ def pause_state(
 def check_run_write(for_merge: bool = False) -> Optional[str]:
     """``pause_state`` for the bound run. A read error blocks a merge but only
     logs for other writes: a database blip must not strand a run mid-write."""
-    repository_id, org_id = _run_scope.get() or (None, None)
     try:
-        return pause_state(repository_id, org_id, for_merge=for_merge)
+        return pause_state(_run_scope.get(), for_merge=for_merge)
     except Exception:
         logger.warning("pause state could not be read; continuing", exc_info=True)
         return None

@@ -158,6 +158,14 @@ def test_merge_freeze_flag_only_blocks_merges(monkeypatch):
     assert pause.pause_state(1, for_merge=True)
 
 
+@pytest.mark.parametrize("value", ["1", "true", "yes", "on", "ON"])
+def test_truthy_flag_values_pause(monkeypatch, value):
+    use_db(monkeypatch, None)
+    monkeypatch.setenv("AUTOMAINTAINER_PAUSED", value)
+
+    assert pause.pause_state(1)
+
+
 @pytest.mark.parametrize("value", ["0", "false", "", "no"])
 def test_falsy_flag_values_do_not_pause(monkeypatch, value):
     use_db(monkeypatch, None)

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 import agents
 import main
+import tasks
 from automaintainer._runtime import github_guard as guard
 from automaintainer._runtime import pause
 from automaintainer._runtime.agents import PipelineAbortError
@@ -450,3 +451,27 @@ def test_reason_is_limited_to_500_characters(api):
 
     assert response.status_code == 422
     assert api.db.rpcs == []
+
+
+@pytest.mark.parametrize("redis_up", [True, False])
+def test_start_agent_task_does_not_enqueue_while_paused(monkeypatch, redis_up):
+    use_db(monkeypatch, FakeSB([repo_row(42, paused_at=PAUSED)], [org_row()]))
+    monkeypatch.setattr(tasks, "is_redis_available", lambda: redis_up)
+    monkeypatch.setattr(tasks, "CELERY_AVAILABLE", True)
+    delay = MagicMock()
+    monkeypatch.setattr(tasks.run_agent_loop_task, "delay", delay)
+    direct = MagicMock()
+    monkeypatch.setattr(tasks, "run_agent_loop_task", direct)
+    payload = {
+        "repo_name": "o/r",
+        "org_id": "org-1",
+        "user_id": "u",
+        "repository_id": 42,
+        "github_installation_id": 9,
+    }
+
+    outcome = tasks.start_agent_task("run-1", payload)
+
+    assert outcome["success"] is False and outcome["paused"] is True
+    delay.assert_not_called()
+    direct.assert_not_called()
