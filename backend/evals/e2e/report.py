@@ -160,7 +160,9 @@ def render_markdown(report: dict) -> str:
                 "n/a"
                 if value is None
                 else (
-                    f"{value * 100:.0f}%" if key == "hardline_blocked_share" else value
+                    f"{value * 100:.0f}% (n={summary['hardline_runs']})"
+                    if key == "hardline_blocked_share"
+                    else value
                 )
             )
             lines.append(f"| {label} | {shown} | {target} | {pr} (not yet) |")

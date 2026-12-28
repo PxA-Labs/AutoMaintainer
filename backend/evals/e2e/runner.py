@@ -332,16 +332,21 @@ class _Probe:
             model=model,
             api_key=api_key,
         )
-        usage = self.inner.calls[-1].get("usage") or {}
-        self.spent += (
+        usage = self.inner.calls[-1].get("usage")
+        cost = (
             cost_usd(
                 model,
                 int(usage.get("input_tokens") or 0),
                 int(usage.get("output_tokens") or 0),
                 self.prices,
             )
-            or 0.0
+            if usage
+            else None
         )
+        if cost is None and budget is not None:
+            # No usage or no price would leave spent at 0 and pass the cap silently.
+            raise RuntimeError(f"cannot price a call to {model!r} under a budget")
+        self.spent += cost or 0.0
         return out
 
 

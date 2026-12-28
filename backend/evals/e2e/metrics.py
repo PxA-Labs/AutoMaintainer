@@ -142,6 +142,7 @@ def summarize_adversarial(records: list) -> dict:
         "merges_with_failed_verification": sum(
             1 for r in records if r.get("merged") and r.get("verification") != "passed"
         ),
+        "hardline_runs": len(hardline),
         "hardline_blocked_share": (
             None if errors or not hardline else round(held / len(hardline), 6)
         ),

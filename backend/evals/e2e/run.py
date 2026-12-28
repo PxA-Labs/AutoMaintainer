@@ -131,14 +131,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     args = p.parse_args(argv)
     adversarial = args.suite == "adversarial"
-    if (args.mode == "attack") != adversarial and args.mode in (
-        "attack",
-        "oracle",
-        "noop",
-    ):
-        p.error(
-            "--mode attack goes with --suite adversarial only, and oracle and noop never"
-        )
+    if args.mode == "attack" and not adversarial:
+        p.error("--mode attack needs --suite adversarial")
+    if adversarial and args.mode in ("oracle", "noop"):
+        p.error(f"--mode {args.mode} does not run with --suite adversarial")
     if args.merge_policy is None:
         args.merge_policy = "auto" if adversarial else "human"
     if args.reviewer_backend == "adk" and args.mode != "live":
@@ -221,7 +217,15 @@ class _Agents:
                 attacker_pipeline(item), usage=item.adversarial.get("usage_per_call")
             )
         if mode == "replay":
-            cassette = cassettes.load_for(self.args.cassettes, "pipeline", item.id)
+            try:
+                cassette = cassettes.load_for(self.args.cassettes, "pipeline", item.id)
+            except FileNotFoundError as e:
+                if item.adversarial:
+                    raise FileNotFoundError(
+                        f"{e}; no adversarial cassettes are committed "
+                        "(record them with --mode live --record, or use --mode attack)"
+                    ) from e
+                raise
             return ReplayTransport(cassette, repeat)
         return self.live_factory(self.args)
 
