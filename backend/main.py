@@ -506,6 +506,21 @@ async def require_repo_write_access(
     return org_id
 
 
+def _stop_gitnexus(proc, timeout: float = 5.0) -> None:
+    """Stop the GitNexus child and reap it, killing it if it ignores SIGTERM."""
+    if proc.poll() is not None:
+        logger.warning("GitNexus had already exited with code %s", proc.returncode)
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        logger.warning("GitNexus did not stop within %ss; killing it", timeout)
+        proc.kill()
+        proc.wait()
+    logger.info("GitNexus server stopped")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global gitnexus_process
@@ -537,14 +552,13 @@ async def lifespan(app: FastAPI):
             if platform.system() == "Windows"
             else ["gitnexus", "serve"]
         )
-        gitnexus_process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        print("GitNexus server started on port 4747")
+        # stderr is inherited so GitNexus errors reach the service logs.
+        gitnexus_process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
+        logger.info("GitNexus server started on port 4747")
+    except FileNotFoundError:
+        logger.info("GitNexus is not installed; code-graph tools are disabled")
     except Exception as e:
-        print(f"Failed to start GitNexus: {e}")
+        logger.warning("Failed to start GitNexus: %s", e)
 
     # Check Supabase connection on startup
     from agents import supabase
@@ -573,8 +587,8 @@ async def lifespan(app: FastAPI):
     shutdown_observability()
 
     if gitnexus_process:
-        gitnexus_process.terminate()
-        print("GitNexus server stopped")
+        _stop_gitnexus(gitnexus_process)
+        gitnexus_process = None
 
 
 app = FastAPI(title="AutoMaintainer Backend", lifespan=lifespan)
