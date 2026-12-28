@@ -73,9 +73,9 @@ def test_read_error_is_logged_and_skipped(caplog):
 
 
 def test_twenty_kb_file_is_truncated_with_note():
-    out = agents._repo_guidance(_Contents({("main", "AGENTS.md"): "a" * 20480}), "main")
+    out = agents._repo_guidance(_Contents({("main", "AGENTS.md"): "z" * 20480}), "main")
     assert "...[truncated]" in out
-    assert out.count("a") <= 8192
+    assert out.count("z") <= 8192
 
 
 async def _run_implementer(monkeypatch):

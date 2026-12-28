@@ -30,7 +30,9 @@ def _capture_prompt(monkeypatch, content, iteration=0, review=""):
         # The first read (to build the prompt) 404s; later reads succeed.
         reads = iter([GithubException(404, {}, None)])
 
-        def get_contents(*_a, **_k):
+        def get_contents(path, *_a, **_k):
+            if path != FILE:  # no repository guidance files
+                raise GithubException(404, {}, None)
             error = next(reads, None)
             if error is not None:
                 raise error
@@ -38,9 +40,13 @@ def _capture_prompt(monkeypatch, content, iteration=0, review=""):
 
         repo.get_contents.side_effect = get_contents
     else:
-        repo.get_contents.return_value = SimpleNamespace(
-            decoded_content=content.encode(), sha="s", path=FILE
-        )
+
+        def get_contents(path, *_a, **_k):
+            if path != FILE:  # no repository guidance files
+                raise GithubException(404, {}, None)
+            return SimpleNamespace(decoded_content=content.encode(), sha="s", path=FILE)
+
+        repo.get_contents.side_effect = get_contents
     monkeypatch.setattr(agents, "gh", MagicMock(get_repo=lambda _: repo))
     captured = []
 
