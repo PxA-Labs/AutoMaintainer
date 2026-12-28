@@ -242,7 +242,7 @@ Never set `AUTH_DEV_BYPASS` in a deployment. Leave `ENABLE_TERMINAL` unset unles
 
 ## Security
 
-- **Merging:** keep `MERGE_POLICY` unset or set to `human`. The agents then open and review PRs but never merge them. `auto` merges on the Maintainer's approval and a trusted trigger without running any tests; do not use it on repositories you care about. Enable branch protection with required checks in any case.
+- **Merging:** keep `MERGE_POLICY` unset or set to `human`. The agents then open and review PRs but never merge them. `auto` merges on the Maintainer's approval, a trusted trigger and a passing `automaintainer/verification` status on the reviewed head. It does not wait for the repository's other CI checks, and it never merges with `VERIFY_CHANGES=false`; do not use it on repositories you care about. Enable branch protection with required checks in any case.
 - **Verification:** the target repository's tests are untrusted code. Run them through a sandbox backend, and do not set `VERIFY_ALLOW_LOCAL=true` on a shared host.
 - **Terminal:** `/api/terminal/ws` gives a shell on the API host. It is off unless `ENABLE_TERMINAL=true`, and then only for the user ids in `TERMINAL_ADMIN_USER_IDS`. The shell runs as the server's OS user, so it can read every tenant's clone and the server's files. Leave it off on any shared or hosted deployment.
 - **Development bypass:** never set `AUTH_DEV_BYPASS` in a deployment. It is refused when `ENVIRONMENT=production`.

@@ -214,6 +214,10 @@ def approved_reasons(policy):
     if policy == "ci":
         # automaintainer/verification, ci/build and the tests check run.
         reasons.append("ci checks passed: 3 CI checks passed")
+    elif policy == "auto":
+        reasons.append(
+            f"verification passed: automaintainer/verification success on sha-{BRANCH}"
+        )
     return reasons
 
 

@@ -2691,9 +2691,9 @@ async def _verify_and_report(gh_repo, pr_number: int, branch_name: str, path: st
     whose ``result`` is the VerificationResult).
 
     The commit status (context ``automaintainer/verification``) is what gates
-    MERGE_POLICY=ci: ``_ci_checks_passed`` requires that status to be present
-    and ``success`` on the head, and only a passed verification posts it. If
-    no status can be posted under MERGE_POLICY=ci (the head is unknown or
+    MERGE_POLICY=ci and auto: ``_verification_passed`` requires that status to
+    be present and ``success`` on the head, and only a passed verification
+    posts it. If no status can be posted under MERGE_POLICY=ci or auto (the head is unknown or
     GitHub refuses the write) the run stops instead of handing the
     Maintainer a head the gate would only ever leave unmerged.
     """
@@ -2760,7 +2760,7 @@ async def _verify_and_report(gh_repo, pr_number: int, branch_name: str, path: st
     else:
         status_error = "the PR head commit could not be resolved"
     if status_error is not None:
-        if (await _effective_merge_policy()).policy == "ci":
+        if (await _effective_merge_policy()).policy in ("ci", "auto"):
             raise PipelineAbortError(
                 "VERIFICATION_STATUS_FAILED",
                 f"Could not record the verification status on PR #{pr_number}: "
@@ -3304,20 +3304,32 @@ def _review_diff_incomplete(diff_text: str | None) -> bool:
     )
 
 
+def _verification_passed(gh_repo, sha: str, commit=None) -> tuple[bool, str]:
+    """Return (passed, detail) for the ``automaintainer/verification`` status on ``sha``."""
+    from . import verification
+
+    commit = commit or gh_repo.get_commit(sha)
+    statuses = commit.get_combined_status().statuses
+    if (verification.STATUS_CONTEXT, "success") not in [
+        (s.context, s.state) for s in statuses
+    ]:
+        # Absent counts as failed: a crash, a skipped step or an unposted
+        # status must never let an unverified head merge.
+        return False, f"{verification.STATUS_CONTEXT} did not pass on the PR head"
+    return True, f"{verification.STATUS_CONTEXT} success on {sha}"
+
+
 def _ci_checks_passed(gh_repo, sha: str) -> tuple[bool, str]:
     """Return (passed, detail) for all commit statuses and check runs on ``sha``.
 
     Fails closed: no checks at all, any pending/failed check, or a head without
-    a ``success`` verification status (see verification.py) is not a pass.
+    a ``success`` verification status (``_verification_passed``) is not a pass.
     """
-    from . import verification
-
     commit = gh_repo.get_commit(sha)
+    ok, detail = _verification_passed(gh_repo, sha, commit)
+    if not ok:
+        return False, detail
     results = [(s.context, s.state) for s in commit.get_combined_status().statuses]
-    if (verification.STATUS_CONTEXT, "success") not in results:
-        # Absent counts as failed: a crash, a skipped step or an unposted
-        # status must never let other green CI merge an unverified head.
-        return False, f"{verification.STATUS_CONTEXT} did not pass on the PR head"
     for run in commit.get_check_runs():
         state = run.conclusion if run.status == "completed" else run.status
         results.append((run.name, state))
@@ -3720,6 +3732,16 @@ async def maintainer_node(state: AgentState):
                         "ci checks passed: "
                         if should_merge
                         else "ci status not success: "
+                    )
+                    + reason
+                )
+            elif policy == "auto":
+                should_merge, reason = _verification_passed(gh_repo, head_sha)
+                audit_reasons.append(
+                    (
+                        "verification passed: "
+                        if should_merge
+                        else "verification status not success: "
                     )
                     + reason
                 )

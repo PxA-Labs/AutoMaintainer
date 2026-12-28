@@ -353,7 +353,7 @@ async def test_repository_ci_applies_the_ci_gate_under_an_auto_ceiling(
     monkeypatch, recorded
 ):
     # No green checks: auto would merge, the repository's ci does not.
-    _, pr = _node(monkeypatch, "auto", FakeClient(setting="ci"))
+    _, pr = _node(monkeypatch, "auto", FakeClient(setting="ci"), statuses=())
 
     await agents.maintainer_node(_state_with())
 
@@ -448,6 +448,7 @@ async def test_inherited_setting_keeps_the_ceiling(monkeypatch, recorded):
     assert recorded.call_args.kwargs["reasons"] == [
         "maintainer approved",
         "policy auto",
+        "verification passed: automaintainer/verification success on headsha",
         "trusted trigger",
     ]
 

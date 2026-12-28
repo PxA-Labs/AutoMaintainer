@@ -15,6 +15,7 @@ import pytest
 from github import GithubException
 
 import agents
+import verification
 from events import NullEmitter
 
 RUN_ID = "3f2c9a1e-7b4d-4c8e-9a01-5d6e7f809abc"
@@ -185,6 +186,16 @@ class FakeRepo:
         return list(reversed(self.issues))
 
     # branches
+    clone_url = "https://github.com/o/r.git"
+
+    def get_commit(self, sha):
+        # Every head carries a passing verification status (MERGE_POLICY=auto gate).
+        status = SimpleNamespace(context=verification.STATUS_CONTEXT, state="success")
+        return SimpleNamespace(
+            get_combined_status=lambda: SimpleNamespace(statuses=[status]),
+            create_status=lambda **_: None,
+        )
+
     def get_branch(self, name):
         if name not in self.branches:
             raise GithubException(404, {"message": "Branch not found"}, None)
@@ -350,6 +361,13 @@ def world(monkeypatch, tmp_path):
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    async def verified(clone_url, branch, head_sha, *a, **k):
+        return verification.VerificationResult(
+            verification.PASSED, "ok", head_sha=head_sha
+        )
+
+    monkeypatch.setattr(verification, "verify_pr_branch", verified)
 
     repo = FakeRepo()
     monkeypatch.setattr(agents, "gh", run_client(repo))
