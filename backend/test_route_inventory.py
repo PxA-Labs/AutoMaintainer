@@ -149,7 +149,7 @@ TENANT = {
     ("PUT", "/repositories/{repository_id}/pause"): lambda t: (
         "put",
         f"/repositories/{t.repository_id}/pause",
-        {"json": {"paused": True}},
+        {"json": {"action": "pause"}},
     ),
 }
 
@@ -191,8 +191,8 @@ ADMIN_ONLY = [
         f"/repositories/{REPO_A['id']}/merge-policy",
         {"json": {"merge_policy": "human"}},
     ),
-    ("put", f"/repositories/{REPO_A['id']}/pause", {"json": {"paused": True}}),
-    ("put", "/organizations/pause", {"json": {"paused": True}}),
+    ("put", f"/repositories/{REPO_A['id']}/pause", {"json": {"action": "pause"}}),
+    ("put", "/organizations/pause", {"json": {"action": "pause"}}),
     ("post", "/stop", {}),  # bulk stop: every run in the org
     ("post", "/github/installations/claim", {"json": {"installation_id": 1}}),
     ("post", "/github/app/install-url", {}),

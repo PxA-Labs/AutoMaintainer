@@ -63,7 +63,6 @@ except ImportError:
 from supabase import create_client, Client
 
 from agents import run_agent_loop, broadcast_log
-from automaintainer._runtime import pause
 from github_app import sync_installation_repositories
 from observability import record_agent_run_complete
 from telemetry_metrics import MetricsEmitter
@@ -855,12 +854,6 @@ def start_agent_task(run_id: str, config_payload: dict) -> dict:
     directly, which Celery executes eagerly in-process with zero queue
     overhead, so `/start` still works without standing up Redis.
     """
-    reason = pause.pause_state(
-        config_payload["repository_id"], config_payload["org_id"]
-    )
-    if reason:
-        return {"success": False, "paused": True, "error": reason}
-
     kwargs = dict(
         run_id=run_id,
         repo_name=config_payload["repo_name"],

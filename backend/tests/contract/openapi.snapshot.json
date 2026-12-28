@@ -215,14 +215,15 @@
       },
       "PauseUpdate": {
         "properties": {
-          "merges_only": {
-            "default": false,
-            "title": "Merges Only",
-            "type": "boolean"
-          },
-          "paused": {
-            "title": "Paused",
-            "type": "boolean"
+          "action": {
+            "enum": [
+              "pause",
+              "unpause",
+              "freeze_merges",
+              "unfreeze_merges"
+            ],
+            "title": "Action",
+            "type": "string"
           },
           "reason": {
             "anyOf": [
@@ -238,7 +239,7 @@
           }
         },
         "required": [
-          "paused"
+          "action"
         ],
         "title": "PauseUpdate",
         "type": "object"

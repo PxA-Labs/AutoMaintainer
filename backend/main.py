@@ -817,7 +817,7 @@ async def start_agents(
     # A paused repository or organization starts no run. A read error is a
     # 503: the run is not started on an unknown state.
     try:
-        paused = await asyncio.to_thread(pause.pause_state, repository_id, org_id)
+        paused = await asyncio.to_thread(pause.pause_state, repository_id)
     except Exception as e:
         raise internal_error(503, "Pause state could not be read", e)
     if paused:
@@ -1312,9 +1312,7 @@ async def put_repository_merge_policy(
 
 
 class PauseUpdate(BaseModel):
-    paused: bool
-    # True changes only the merge freeze, not the pause.
-    merges_only: bool = False
+    action: Literal["pause", "unpause", "freeze_merges", "unfreeze_merges"]
     reason: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -1337,11 +1335,7 @@ async def _set_pause(
     org_id = user["org_id"]
     if repository_id is not None:
         await _org_repository(sb, repository_id, org_id)
-    action = (
-        ("freeze_merges" if payload.paused else "unfreeze_merges")
-        if payload.merges_only
-        else ("pause" if payload.paused else "unpause")
-    )
+    action = payload.action
     try:
         result = await asyncio.to_thread(
             lambda: sb.rpc(

@@ -15,11 +15,13 @@ import os
 from contextvars import ContextVar
 from typing import Optional
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("pause")  # legacy name, kept for log filters
 
 FROZEN = "merges are frozen"  # reason prefix: the guard maps it to MERGES_FROZEN
 _COLUMNS = "paused_at, pause_reason, merges_frozen_at"
-_REPO_COLUMNS = _COLUMNS + ", org_id"
+# One read: the repository row with its organization embedded (org_id is a
+# NOT NULL foreign key, so PostgREST returns the organization as an object).
+_SELECT = f"{_COLUMNS}, organizations({_COLUMNS})"
 # The repository id of the run on this task; set by _run_pipeline.
 _run_scope: ContextVar[Optional[int]] = ContextVar("pause_run_scope", default=None)
 
@@ -53,10 +55,7 @@ def _read(client, table: str, columns: str, key):
 
 
 def pause_state(
-    repository_id: Optional[int],
-    org_id: Optional[str] = None,
-    *,
-    for_merge: bool = False,
+    repository_id: Optional[int], *, for_merge: bool = False
 ) -> Optional[str]:
     """A reason the run must not proceed, or None.
 
@@ -76,14 +75,18 @@ def pause_state(
     if client is None:
         return None
     try:
-        repo = _read(client, "repositories", _REPO_COLUMNS, repository_id)
-        org_id = org_id or repo.get("org_id")
-        org = _read(client, "organizations", _COLUMNS, org_id) if org_id else {}
+        repo = _read(client, "repositories", _SELECT, repository_id)
     except Exception:
         if for_merge:
             logger.exception("pause state could not be read")
             return "pause state could not be read"
         raise
+    if not repo:
+        # A missing row says nothing about the organization's state: a merge
+        # fails closed, anything else proceeds as before.
+        return "pause state could not be read" if for_merge else None
+    org = repo.get("organizations")
+    org = org if isinstance(org, dict) else {}
     return _reason(repo, "repository", for_merge) or _reason(
         org, "organization", for_merge
     )

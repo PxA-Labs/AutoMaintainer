@@ -300,7 +300,7 @@ def test_start_is_allowed_while_only_merges_are_frozen(monkeypatch, start):
     start.task.apply_async.assert_called_once()
 
 
-def test_label_trigger_ignored_while_paused(monkeypatch, trigger):
+def test_label_trigger_ignored_while_paused(monkeypatch, trigger):  # noqa: F811
     ev = labeled()
     db = world(ev)
     db["repositories"][0]["paused_at"] = PAUSED
@@ -312,10 +312,11 @@ def test_label_trigger_ignored_while_paused(monkeypatch, trigger):
     trigger.task.apply_async.assert_not_called()
 
 
-def test_label_trigger_ignored_while_org_paused(monkeypatch, trigger):
+def test_label_trigger_ignored_while_org_paused(monkeypatch, trigger):  # noqa: F811
     ev = labeled()
     db = world(ev)
-    db["organizations"] = [org_row(paused_at=PAUSED)]
+    # PostgREST embeds the organization in the repository row (one read).
+    db["repositories"][0]["organizations"] = org_row(paused_at=PAUSED)
     use_db(monkeypatch, db)
 
     _process(db, ev)
@@ -324,7 +325,7 @@ def test_label_trigger_ignored_while_org_paused(monkeypatch, trigger):
     trigger.task.apply_async.assert_not_called()
 
 
-def test_label_trigger_still_queues_when_not_paused(monkeypatch, trigger):
+def test_label_trigger_still_queues_when_not_paused(monkeypatch, trigger):  # noqa: F811
     ev = labeled()
     db = world(ev)
     use_db(monkeypatch, db)
@@ -379,7 +380,7 @@ ORG_URL = "/organizations/pause"
 @pytest.mark.parametrize("url", [REPO_URL, ORG_URL])
 @pytest.mark.parametrize("role", ["member", "viewer", None])
 def test_pause_routes_are_admin_only(api, url, role):
-    response = api.as_role(role).put(url, json={"paused": True})
+    response = api.as_role(role).put(url, json={"action": "pause"})
 
     assert response.status_code == 403
     assert api.db.rpcs == []
@@ -387,7 +388,7 @@ def test_pause_routes_are_admin_only(api, url, role):
 
 def test_pause_route_hides_another_orgs_repository(api):
     response = api.as_role("admin").put(
-        "/repositories/5353/pause", json={"paused": True}
+        "/repositories/5353/pause", json={"action": "pause"}
     )
 
     assert response.status_code == 404
@@ -399,7 +400,7 @@ def test_admin_pauses_a_repository_through_the_audited_function(api, role):
     response = api.as_role(role).put(
         REPO_URL,
         # The actor and the org come from the token, never from the body.
-        json={"paused": True, "reason": "incident", "changed_by": "someone-else"},
+        json={"action": "pause", "reason": "incident", "changed_by": "someone-else"},
     )
 
     assert response.status_code == 200, response.text
@@ -415,10 +416,10 @@ def test_admin_pauses_a_repository_through_the_audited_function(api, role):
 
 def test_admin_unpauses_and_freezes_a_repository(api):
     client = api.as_role("admin")
-    client.put(REPO_URL, json={"paused": True})
-    client.put(REPO_URL, json={"paused": False})
-    client.put(REPO_URL, json={"paused": True, "merges_only": True})
-    client.put(REPO_URL, json={"paused": False, "merges_only": True})
+    client.put(REPO_URL, json={"action": "pause"})
+    client.put(REPO_URL, json={"action": "unpause"})
+    client.put(REPO_URL, json={"action": "freeze_merges"})
+    client.put(REPO_URL, json={"action": "unfreeze_merges"})
 
     assert [p["p_action"] for _, p in api.db.rpcs] == [
         "pause",
@@ -430,7 +431,7 @@ def test_admin_unpauses_and_freezes_a_repository(api):
 
 def test_admin_pauses_the_token_organization(api):
     response = api.as_role("owner").put(
-        ORG_URL, json={"paused": True, "org_id": "org-2"}
+        ORG_URL, json={"action": "pause", "org_id": "org-2"}
     )
 
     assert response.status_code == 200, response.text
@@ -446,32 +447,21 @@ def test_admin_pauses_the_token_organization(api):
 
 def test_reason_is_limited_to_500_characters(api):
     response = api.as_role("admin").put(
-        REPO_URL, json={"paused": True, "reason": "x" * 501}
+        REPO_URL, json={"action": "pause", "reason": "x" * 501}
     )
 
     assert response.status_code == 422
     assert api.db.rpcs == []
 
 
-@pytest.mark.parametrize("redis_up", [True, False])
-def test_start_agent_task_does_not_enqueue_while_paused(monkeypatch, redis_up):
-    use_db(monkeypatch, FakeSB([repo_row(42, paused_at=PAUSED)], [org_row()]))
-    monkeypatch.setattr(tasks, "is_redis_available", lambda: redis_up)
-    monkeypatch.setattr(tasks, "CELERY_AVAILABLE", True)
-    delay = MagicMock()
-    monkeypatch.setattr(tasks.run_agent_loop_task, "delay", delay)
-    direct = MagicMock()
-    monkeypatch.setattr(tasks, "run_agent_loop_task", direct)
-    payload = {
-        "repo_name": "o/r",
-        "org_id": "org-1",
-        "user_id": "u",
-        "repository_id": 42,
-        "github_installation_id": 9,
-    }
+@pytest.mark.parametrize(
+    "body", [{"paused": True}, {"action": "stop"}, {"action": "pause", "x": 1}]
+)
+def test_pause_body_needs_a_known_action(api, body):
+    response = api.as_role("admin").put(REPO_URL, json=body)
 
-    outcome = tasks.start_agent_task("run-1", payload)
-
-    assert outcome["success"] is False and outcome["paused"] is True
-    delay.assert_not_called()
-    direct.assert_not_called()
+    if body.get("action") == "pause":
+        assert response.status_code == 200  # extra keys are ignored
+    else:
+        assert response.status_code == 422
+        assert api.db.rpcs == []

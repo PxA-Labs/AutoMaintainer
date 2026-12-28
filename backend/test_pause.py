@@ -18,6 +18,11 @@ class FakeQuery:
     def __init__(self, client, name):
         self.client, self.name = client, name
         self.filters, self.single, self.writing = [], False, False
+        self.columns = ""
+
+    def select(self, columns="*", *args, **kwargs):
+        self.columns = columns
+        return self
 
     def __getattr__(self, method):
         # select, limit, order, in_, ... : chainable and ignored.
@@ -37,7 +42,10 @@ class FakeQuery:
         return self
 
     def execute(self):
-        if self.name in self.client.fail:
+        embeds_org = "organizations(" in self.columns
+        if self.name in self.client.fail or (
+            embeds_org and "organizations" in self.client.fail
+        ):
             raise RuntimeError(f"{self.name} unavailable")
         if self.writing:
             return SimpleNamespace(data=[])
@@ -46,6 +54,11 @@ class FakeQuery:
             for r in self.client.tables.get(self.name, [])
             if all(r.get(c) == v for c, v in self.filters)
         ]
+        if embeds_org:
+            orgs = self.client.tables["organizations"]
+            for r in rows:
+                found = [o for o in orgs if o["id"] == r.get("org_id")]
+                r["organizations"] = dict(found[0]) if found else None
         if self.single:
             return SimpleNamespace(data=rows[0]) if rows else None
         return SimpleNamespace(data=rows)
@@ -182,13 +195,12 @@ def test_repo_paused_at_and_org_paused_at_each_pause(monkeypatch):
     neither = FakeSB([repo_row()], [org_row()])
 
     use_db(monkeypatch, repo_paused)
-    assert "incident" in pause.pause_state(55, "org-1")
+    assert "incident" in pause.pause_state(55)
     use_db(monkeypatch, org_paused)
-    assert pause.pause_state(55, "org-1")
-    # The organization is also found through the repository row.
+    # The organization is found through the repository row.
     assert pause.pause_state(55)
     use_db(monkeypatch, neither)
-    assert pause.pause_state(55, "org-1") is None
+    assert pause.pause_state(55) is None
 
 
 def test_other_repository_and_org_are_not_paused(monkeypatch):
@@ -198,38 +210,56 @@ def test_other_repository_and_org_are_not_paused(monkeypatch):
     )
     use_db(monkeypatch, db)
 
-    assert pause.pause_state(55, "org-1") is None
-    assert pause.pause_state(56, "org-2")
+    assert pause.pause_state(55) is None
+    assert pause.pause_state(56)
 
 
 def test_freeze_columns_count_only_for_merges(monkeypatch):
     use_db(monkeypatch, FakeSB([repo_row(merges_frozen_at=PAUSED)], [org_row()]))
-    assert pause.pause_state(55, "org-1") is None
-    assert pause.pause_state(55, "org-1", for_merge=True)
+    assert pause.pause_state(55) is None
+    assert pause.pause_state(55, for_merge=True)
 
     use_db(monkeypatch, FakeSB([repo_row()], [org_row(merges_frozen_at=PAUSED)]))
-    assert pause.pause_state(55, "org-1") is None
-    assert pause.pause_state(55, "org-1", for_merge=True)
+    assert pause.pause_state(55) is None
+    assert pause.pause_state(55, for_merge=True)
 
 
 @pytest.mark.parametrize("table", ["repositories", "organizations"])
 def test_db_read_error_fails_closed_for_merges(monkeypatch, table):
     use_db(monkeypatch, FakeSB([repo_row()], [org_row()], fail=[table]))
 
-    reason = pause.pause_state(55, "org-1", for_merge=True)
+    reason = pause.pause_state(55, for_merge=True)
 
     assert reason == "pause state could not be read"
     # Entry points need the error itself, to answer 503 or retry.
     with pytest.raises(Exception):
-        pause.pause_state(55, "org-1")
+        pause.pause_state(55)
 
 
 def test_no_database_or_no_repository_id_uses_only_env_flags(monkeypatch):
     use_db(monkeypatch, None)
-    assert pause.pause_state(55, "org-1") is None
-    assert pause.pause_state(55, "org-1", for_merge=True) is None
+    assert pause.pause_state(55) is None
+    assert pause.pause_state(55, for_merge=True) is None
 
     # A failing database is never read without a repository id.
     use_db(monkeypatch, FakeSB(fail=["repositories", "organizations"]))
     assert pause.pause_state(None) is None
     assert pause.pause_state(None, for_merge=True) is None
+
+
+def test_missing_repository_row_blocks_merges_only(monkeypatch):
+    # The organization cannot be checked without the row: fail closed.
+    use_db(monkeypatch, FakeSB([], [org_row(paused_at=PAUSED)]))
+
+    assert pause.pause_state(55, for_merge=True) == "pause state could not be read"
+    assert pause.pause_state(55) is None
+
+
+def test_pause_state_reads_the_database_once(monkeypatch):
+    db = use_db(monkeypatch, FakeSB([repo_row()], [org_row(paused_at=PAUSED)]))
+    calls = []
+    table = db.table
+    monkeypatch.setattr(db, "table", lambda name: calls.append(name) or table(name))
+
+    assert pause.pause_state(55)
+    assert calls == ["repositories"]
