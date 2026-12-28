@@ -38,6 +38,8 @@ import json
 import re
 import time
 import tomllib
+import operator
+from collections.abc import Sequence
 from .ast_indexer import CodebaseMapper
 from contextvars import ContextVar
 from pydantic import (
@@ -1245,10 +1247,6 @@ def get_all_groq_keys():
         if k:
             keys.append(k)
     return keys
-
-
-import operator
-from collections.abc import Sequence
 
 
 class AgentState(TypedDict):
