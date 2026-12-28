@@ -98,6 +98,7 @@ TENANT_TABLES = {
     "verification_results": "org_id",
     "merge_decisions": "org_id",
     "repository_merge_policy_changes": "org_id",
+    "pause_changes": "org_id",
     "code_chunks": "org_id",
 }
 
@@ -113,6 +114,7 @@ SERVICE_WRITTEN_TABLES = [
     "verification_results",
     "merge_decisions",
     "repository_merge_policy_changes",
+    "pause_changes",
     "code_chunks",
 ]
 
@@ -214,6 +216,13 @@ def _insert_row(table: str, tenant: Tenant, user_id: uuid.UUID):
             "new_policy": "human",
             "changed_by": user_id,
         },
+        "pause_changes": {
+            "org_id": tenant.org_id,
+            "repository_id": tenant.repository_id,
+            "action": "pause",
+            "reason": "seed",
+            "changed_by": user_id,
+        },
         "code_chunks": {
             "org_id": tenant.org_id,
             "repository_id": tenant.repository_id,
@@ -300,6 +309,7 @@ def _seed(conn):
                 "verification_results",
                 "merge_decisions",
                 "repository_merge_policy_changes",
+                "pause_changes",
                 "code_chunks",
             ):
                 cur.execute(*_insert_row(table, tenant, tenant.owner))
@@ -1145,3 +1155,152 @@ def test_clients_cannot_call_set_policy(db, role):
         assert attempt(cur, SET_POLICY, _set_policy_args("human")) == "denied"
         cur.execute("RESET ROLE")
         assert _merge_policy_of(cur) == [(None,)]
+
+
+# --------------------------------------------------------------------------
+# Pause controls (#676): pause columns, pause_changes, set_pause_state
+# --------------------------------------------------------------------------
+
+SET_PAUSE = "SELECT set_pause_state(%s, %s, %s, %s, %s)"
+
+
+def _pause_args(action, tenant=TENANT_A, repo=True, reason="incident", org=None):
+    return (
+        str(org or tenant.org_id),
+        tenant.repository_id if repo else None,
+        action,
+        reason,
+        str(USER_A),
+    )
+
+
+def _paused_at(cur, table, key, value):
+    cur.execute(
+        sql.SQL(
+            "SELECT paused_at IS NOT NULL, merges_frozen_at IS NOT NULL FROM {}"
+            " WHERE {} = %s"
+        ).format(sql.Identifier(table), sql.Identifier(key)),
+        (value,),
+    )
+    return cur.fetchall()
+
+
+def _pause_rows(cur, tenant=TENANT_A):
+    cur.execute(
+        "SELECT action, changed_by::text FROM pause_changes"
+        " WHERE org_id = %s AND repository_id IS NOT DISTINCT FROM %s"
+        " ORDER BY changed_at, id",
+        (str(tenant.org_id), tenant.repository_id),
+    )
+    return cur.fetchall()
+
+
+def test_pause_changes_are_read_by_members_only(db):
+    with session(db, "authenticated", USER_A) as cur:
+        assert _pause_rows(cur) == [("pause", str(USER_A))]
+        assert _pause_rows(cur, TENANT_B) == []
+    for user in (USER_B, USER_C):  # another org; a pending invite to org A
+        with session(db, "authenticated", user) as cur:
+            assert _pause_rows(cur) == []
+
+
+def test_members_cannot_insert_pause_changes(db):
+    with session(db, "authenticated", USER_A) as cur:
+        statement, params = _insert_row("pause_changes", TENANT_A, USER_A)
+        assert attempt(cur, statement, params) == "denied"
+
+
+def test_pause_changes_are_append_only_even_for_the_service_role(db):
+    with session(db, "service_role") as cur:
+        rewritten = attempt(
+            cur,
+            "UPDATE pause_changes SET action = 'unpause' WHERE org_id = %s",
+            (str(ORG_A),),
+        )
+        assert rewritten == "denied"
+
+
+@pytest.mark.parametrize(
+    "table, key", [("organizations", "id"), ("repositories", "id")]
+)
+def test_org_admin_cannot_write_pause_columns_directly(db, table, key):
+    """orgs_update_admin lets an owner UPDATE organizations; the pause columns
+    still change only through set_pause_state, which writes the audit row."""
+    value = str(ORG_A) if table == "organizations" else TENANT_A.repository_id
+    with session(db, "authenticated", USER_A) as cur:
+        for column in ("paused_at", "merges_frozen_at"):
+            statement = sql.SQL("UPDATE {} SET {} = now() WHERE {} = %s").format(
+                sql.Identifier(table), sql.Identifier(column), sql.Identifier(key)
+            )
+            assert attempt(cur, statement, (value,)) in ("denied", 0)
+        cur.execute("RESET ROLE")
+        assert _paused_at(cur, table, key, value) == [(False, False)]
+
+
+def test_set_pause_state_writes_the_column_and_the_audit_row(db):
+    with session(db, "service_role") as cur:
+        cur.execute(SET_PAUSE, _pause_args("pause"))
+        (state,) = cur.fetchone()
+        assert state is not None
+        assert _paused_at(cur, "repositories", "id", TENANT_A.repository_id) == [
+            (True, False)
+        ]
+        cur.execute(SET_PAUSE, _pause_args("freeze_merges"))
+        assert _paused_at(cur, "repositories", "id", TENANT_A.repository_id) == [
+            (True, True)
+        ]
+        cur.execute(SET_PAUSE, _pause_args("unpause"))
+        cur.execute(SET_PAUSE, _pause_args("unfreeze_merges"))
+        assert _paused_at(cur, "repositories", "id", TENANT_A.repository_id) == [
+            (False, False)
+        ]
+        actions = [a for a, _ in _pause_rows(cur)]
+        assert sorted(actions) == sorted(
+            ["pause", "pause", "freeze_merges", "unpause", "unfreeze_merges"]
+        )  # the seed row plus four changes
+
+
+def test_set_pause_state_for_the_organization(db):
+    with session(db, "service_role") as cur:
+        cur.execute(SET_PAUSE, _pause_args("pause", repo=False))
+        assert _paused_at(cur, "organizations", "id", str(ORG_A)) == [(True, False)]
+        assert _paused_at(cur, "organizations", "id", str(ORG_B)) == [(False, False)]
+        assert _pause_rows_org(cur) == [("pause", str(USER_A))]
+
+
+def _pause_rows_org(cur):
+    cur.execute(
+        "SELECT action, changed_by::text FROM pause_changes"
+        " WHERE org_id = %s AND repository_id IS NULL",
+        (str(ORG_A),),
+    )
+    return cur.fetchall()
+
+
+def test_set_pause_state_without_a_change_writes_no_row(db):
+    with session(db, "service_role") as cur:
+        before = _pause_rows(cur)
+        cur.execute(SET_PAUSE, _pause_args("unpause"))  # not paused
+        assert cur.fetchone() == (None,)
+        assert _pause_rows(cur) == before
+
+
+def test_set_pause_state_in_another_org_is_not_found(db):
+    with session(db, "service_role") as cur:
+        cur.execute("SAVEPOINT change")
+        with pytest.raises(psycopg2.errors.NoDataFound):
+            cur.execute(SET_PAUSE, _pause_args("pause", TENANT_B, org=ORG_A))
+        cur.execute("ROLLBACK TO SAVEPOINT change")
+        assert _paused_at(cur, "repositories", "id", TENANT_B.repository_id) == [
+            (False, False)
+        ]
+
+
+@pytest.mark.parametrize("role", ["anon", "authenticated"])
+def test_clients_cannot_call_set_pause_state(db, role):
+    with session(db, role, USER_A) as cur:
+        assert attempt(cur, SET_PAUSE, _pause_args("pause")) == "denied"
+        cur.execute("RESET ROLE")
+        assert _paused_at(cur, "repositories", "id", TENANT_A.repository_id) == [
+            (False, False)
+        ]

@@ -43,6 +43,7 @@ RUNTIME_MODULES = (
     "github_guard",
     "merge_audit",
     "merge_policy",
+    "pause",
     "rate_limiter",
     "redis_locks",
     "retrieval",
