@@ -2925,7 +2925,7 @@ def _evaluate_change_limits(
             _read_base_file(gh_repo, change_limits.CONFIG_FILE, base_branch)
         )
         if base_content is None:
-            base_content = _read_base_file(gh_repo, path, base_branch) or ""
+            base_content = _read_base_file(gh_repo, path, base_branch)
     except change_limits.ChangeLimitsConfigError as e:
         violation = f"Invalid change limits on the base branch: {e}."
     except Exception as e:
@@ -2941,7 +2941,7 @@ def _evaluate_change_limits(
             limits is not None and change_limits.denied_by(path, limits) is None
         )
         return [violation], may_commit
-    added, removed = change_limits.count_line_changes(base_content, code)
+    added, removed = change_limits.count_line_changes(base_content or "", code)
     violations = change_limits.find_violations(
         [change_limits.FileChange(path, added, removed)], limits
     )
@@ -3235,7 +3235,7 @@ async def implementer_node(state: AgentState):
             default_branch,
             path,
             code,
-            base_content=original_content if target_file_exists else "",
+            base_content=original_content if target_file_exists else None,
         )
         if not may_commit:
             await _refuse_protected_change(gh_repo, path, violations)

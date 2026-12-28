@@ -451,9 +451,13 @@ def test_is_not_test_file(path):
     assert not cl.is_test_file(path)
 
 
-@pytest.mark.parametrize("old", [None, ""])
-def test_new_test_file_is_allowed(old):
-    assert cl.test_change_violations("tests/test_x.py", old, "assert 1") == []
+def test_new_test_file_is_allowed():
+    assert cl.test_change_violations("tests/test_x.py", None, "assert 1") == []
+
+
+def test_existing_empty_test_file_is_held():
+    (found,) = cl.test_change_violations("tests/test_x.py", "", "assert 1")
+    assert "existing test file" in found
 
 
 def test_unchanged_or_non_test_file_has_no_violation():

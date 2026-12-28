@@ -64,11 +64,13 @@ DEFAULT_MAX_LINES = 500
 # package runs instead of pytest). npm reads the project ``.npmrc`` (its
 # ``script-shell`` decides what runs ``npm test``).
 #
-# This is a partial guard. Test files are not denied: writing tests is part
+# This is a partial guard. Test files are not denied (writing tests is part
 # of the agent's job, and the Maintainer sees the verification output
-# instead. They are held for a human when changed (#685). Nor are setup files or other modules the tests load (their names
-# are configurable). Denying by name cannot stop a root module that shadows
-# something pytest imports, standard library included (``argparse.py``,
+# instead); changing an existing one is held for a human by
+# test_change_violations (#685). Nor are setup files or other modules the
+# tests load (their names are configurable). Denying by name cannot stop a
+# root module that shadows something pytest imports, standard library
+# included (``argparse.py``,
 # ``inspect.py``); the detected command closes that by putting the root
 # last on ``sys.path`` (verification.PYTEST_LAUNCHER). No
 # default protects a custom ``test_command``: a repository that sets one
@@ -352,9 +354,10 @@ def is_test_file(path: str) -> bool:
 
 def test_change_violations(path: str, old: Optional[str], new: str) -> list[str]:
     """A violation when ``new`` changes or deletes an existing test file
-    (``old`` is its base copy; empty or None means a new file, which is
-    allowed). The count of assertion lines removed only enriches the message."""
-    if not old or old == new or not is_test_file(path):
+    (``old`` is its base copy; None means a new file, which is
+    allowed; an existing empty file is not new). The count of assertion lines removed only enriches the message.
+    """
+    if old is None or old == new or not is_test_file(path):
         return []
     old_lines, new_lines = old.splitlines(), new.splitlines()
     removed = added = 0

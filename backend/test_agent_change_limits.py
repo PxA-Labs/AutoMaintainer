@@ -218,12 +218,13 @@ async def test_conftest_change_is_never_committed_by_default(
     assert world.repo.commits == [] and world.repo.pulls == []
 
 
+@pytest.mark.parametrize("base", ["x = 1\n", ""])
 async def test_existing_test_file_change_is_a_draft_for_a_human_under_auto(
-    world, monkeypatch
+    world, monkeypatch, base
 ):
     """#685: changing an existing test is held, never merged, and committed."""
     monkeypatch.setenv("MERGE_POLICY", "auto")
-    world.repo.files[("main", "tests/test_x.py")] = "x = 1\n"
+    world.repo.files[("main", "tests/test_x.py")] = base
     target = "Make tests/test_x.py:1-1 set x to 2."
 
     async def llm(system, user):
