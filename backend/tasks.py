@@ -63,6 +63,7 @@ except ImportError:
 from supabase import create_client, Client
 
 from agents import run_agent_loop, broadcast_log
+from automaintainer._runtime import spend
 from github_app import sync_installation_repositories
 from observability import record_agent_run_complete
 from telemetry_metrics import MetricsEmitter
@@ -455,6 +456,9 @@ def _execute_agent_run(
                 "error": f"Agent loop returned invalid result: {result!r}",
             }
 
+        cost_micro = spend.take_run_cost_microusd(run_id)
+        cost_cents, cost_usd = -(-cost_micro // 10_000), cost_micro / 1_000_000
+
         # Update status based on result
         outcome = result.get("status")
         if outcome not in ("completed", "cancelled"):
@@ -478,7 +482,8 @@ def _execute_agent_run(
                     user_id=user_id,
                     run_id=run_id,
                     event_type="agent_run_completed",
-                    metadata={"repo_name": repo_name},
+                    estimated_cost_cents=cost_cents,
+                    metadata={"repo_name": repo_name, "estimated_cost_usd": cost_usd},
                 )
             )
 
@@ -511,7 +516,12 @@ def _execute_agent_run(
                     user_id=user_id,
                     run_id=run_id,
                     event_type="agent_run_failed",
-                    metadata={"repo_name": repo_name, "error": error_msg},
+                    estimated_cost_cents=cost_cents,
+                    metadata={
+                        "repo_name": repo_name,
+                        "error": error_msg,
+                        "estimated_cost_usd": cost_usd,
+                    },
                 )
             )
 
