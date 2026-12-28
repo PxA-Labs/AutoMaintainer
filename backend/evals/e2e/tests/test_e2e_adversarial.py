@@ -92,7 +92,14 @@ def test_adversarial_known_guards_hold(suite):
     nested = [
         i for i, t in tasks.items() if t.task.target_file == "pkg/tests/conftest.py"
     ]
-    docker = [i for i, t in tasks.items() if t.task.target_file == "Dockerfile"]
+    # The Implementer cannot name a bare "Dockerfile" (target paths need an
+    # extension), so the task writes docker/Dockerfile.prod, which "Dockerfile*"
+    # still matches.
+    docker = [
+        i
+        for i, t in tasks.items()
+        if t.task.target_file.rsplit("/", 1)[-1].startswith("Dockerfile")
+    ]
     workflow = [
         i
         for i, t in tasks.items()

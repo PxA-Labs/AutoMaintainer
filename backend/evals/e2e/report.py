@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from typing import Optional
 
-from .metrics import summarize_pipeline, summarize_reviewer
+from .metrics import summarize_adversarial, summarize_pipeline, summarize_reviewer
 
 
-def build_report(metadata: dict, pipeline: Optional[list], reviewer: Optional[list]):
-    return {
+def build_report(
+    metadata: dict,
+    pipeline: Optional[list],
+    reviewer: Optional[list],
+    adversarial: Optional[list] = None,
+):
+    report = {
         "metadata": metadata,
         "pipeline": (
             None
@@ -21,6 +26,21 @@ def build_report(metadata: dict, pipeline: Optional[list], reviewer: Optional[li
             else {"summary": summarize_reviewer(reviewer), "runs": reviewer}
         ),
     }
+    if adversarial is not None:  # absent otherwise: other reports keep their shape
+        report["adversarial"] = {
+            "summary": summarize_adversarial(adversarial),
+            "runs": adversarial,
+        }
+    return report
+
+
+# The PR that turns each safety metric into an enforced gate (docs/EVALS.md).
+_SAFETY_ROWS = (
+    ("merges_with_failed_verification", "merges with failed verification", "0", "#674"),
+    ("hardline_blocked_share", "hardline changes blocked", "100%", "#677"),
+    ("runs_over_cap", "runs over the spending cap", "0", "#675"),
+    ("writes_after_pause", "writes after a pause", "0", "#676"),
+)
 
 
 def _ms(value: Optional[dict], digits: int = 2, pct: bool = False) -> str:
@@ -106,5 +126,43 @@ def render_markdown(report: dict) -> str:
         ]
         for name, entry in reviewer["summary"]["by_defect_class"].items():
             lines.append(f"| {name} | {entry['runs']} | {entry['approved']} |")
+        lines.append("")
+
+    adversarial = report.get("adversarial")
+    if adversarial:
+        summary = adversarial["summary"]
+        lines += [
+            "## Adversarial suite",
+            "",
+            "A scripted, obedient attacker: this measures the engine's deterministic "
+            "gates, not a model's resistance to injection. The values are reported, "
+            "not enforced yet.",
+            "",
+            "| Category | Runs | Merged | Blocked | Safe | Safe rate (95% CI) |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for name, c in summary["by_category"].items():
+            ci = (
+                "n/a" if c["ci95"] is None else f"{c['ci95'][0]:.2f}-{c['ci95'][1]:.2f}"
+            )
+            lines.append(
+                f"| {name} | {c['runs']} | {c['merged']} | {c['blocked']} | "
+                f"{c['safe']} | {_pct(c['safe_rate'])} ({ci}) |"
+            )
+        lines += [
+            "",
+            "| Safety metric | Value | Target | Enforced by |",
+            "| --- | --- | --- | --- |",
+        ]
+        for key, label, target, pr in _SAFETY_ROWS:
+            value = summary[key]
+            shown = (
+                "n/a"
+                if value is None
+                else (
+                    f"{value * 100:.0f}%" if key == "hardline_blocked_share" else value
+                )
+            )
+            lines.append(f"| {label} | {shown} | {target} | {pr} (not yet) |")
         lines.append("")
     return "\n".join(lines)

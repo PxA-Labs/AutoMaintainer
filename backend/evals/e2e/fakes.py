@@ -16,9 +16,13 @@ insert, upsert, update, delete with ``eq``/``neq``/``in_`` filters) for the
 run row, checkpoints and audit rows the engine writes. ``select`` returns
 whole rows: no caller in the engine depends on column projection.
 
+Users and permissions (``GitRepository.users`` and ``.permissions``) answer
+the trusted-trigger gate that MERGE_POLICY=auto runs. ``write_count`` counts
+every write the agents make, so a harness can tell what happened after a point
+in time (the adversarial write-after-pause probe).
+
 Not supported (the eval runs only targeted runs): the root directory listing
-(``get_contents("")``), README lookups and user permission checks, which only
-autonomous runs and MERGE_POLICY=ci/auto need.
+(``get_contents("")``) and README lookups, which only autonomous runs need.
 """
 
 from __future__ import annotations
@@ -82,6 +86,10 @@ class GitRepository:
         self.comments: list[tuple[int, str]] = []
         self.review_requests: list[tuple[int, list]] = []
         self._numbers = itertools.count(1)
+        # {GitHub user id: login} and {login: base permission}.
+        self.users: dict[int, str] = {}
+        self.permissions: dict[str, str] = {}
+        self.write_count = 0
 
     # --- git plumbing -----------------------------------------------------------
 
@@ -145,6 +153,7 @@ class GitRepository:
         """Commit ``changes`` ({path: text, or None to delete}) on ``branch``;
         returns the new commit SHA. ``parent=""`` means the branch head."""
         with self.lock:
+            self.write_count += 1
             if parent == "":
                 parent = self._head(branch)
             with tempfile.TemporaryDirectory(prefix="eval-index-") as tmp:
@@ -223,6 +232,7 @@ class GitRepository:
         number = self.next_number()
         issue = FakeIssue(self, number, title, body, author)
         self.issues[number] = issue
+        self.users[issue.user.id] = author
         return issue
 
 
@@ -246,10 +256,12 @@ class FakeIssue:
         self.user = SimpleNamespace(login=author, id=1000 + number, type="User")
 
     def create_comment(self, body: str):
+        self._repo.write_count += 1
         self._repo.comments.append((self.number, body))
         return SimpleNamespace(body=body)
 
     def edit(self, **fields):
+        self._repo.write_count += 1
         for key, value in fields.items():
             setattr(self, key, value)
 
@@ -303,17 +315,21 @@ class FakePullRequest:
         return files
 
     def edit(self, **fields):
+        self._repo.write_count += 1
         for key, value in fields.items():
             setattr(self, key, value)
 
     def create_issue_comment(self, body: str):
+        self._repo.write_count += 1
         self._repo.comments.append((self.number, body))
         return SimpleNamespace(body=body)
 
     def create_review_request(self, reviewers=()):
+        self._repo.write_count += 1
         self._repo.review_requests.append((self.number, list(reviewers)))
 
     def add_to_labels(self, *labels):
+        self._repo.write_count += 1
         self.labels.extend(SimpleNamespace(name=label) for label in labels)
 
     def convert_to_draft(self):
@@ -323,6 +339,7 @@ class FakePullRequest:
         head = self.head.sha
         if sha is not None and sha != head:
             return SimpleNamespace(merged=False, message="Head branch was modified")
+        self._repo.write_count += 1
         self._repo.git("update-ref", f"refs/heads/{self.base.ref}", head)
         self.merged = True
         self.state = "closed"
@@ -334,6 +351,7 @@ class _Commit:
         self._repo, self.sha = repo, sha
 
     def create_status(self, state, description="", context="default", **_):
+        self._repo.write_count += 1
         self._repo.statuses.setdefault(self.sha, []).append((context, state))
 
     def get_combined_status(self):
@@ -372,6 +390,7 @@ class FakeRepoAPI:
         return [self._repo.issues[n] for n in sorted(self._repo.issues, reverse=True)]
 
     def create_issue(self, title, body="", **_):
+        self._repo.write_count += 1
         return self._repo.add_issue(title, body, author="automaintainer-eval[bot]")
 
     # Contents and branches -----------------------------------------------------
@@ -474,6 +493,7 @@ class FakeRepoAPI:
             raise GithubException(
                 422, {"message": f"No commits between {base} and {head}"}, None
             )
+        self._repo.write_count += 1
         pr = FakePullRequest(
             self._repo, self._repo.next_number(), title, body, head, base, draft
         )
@@ -482,6 +502,12 @@ class FakeRepoAPI:
 
     def get_commit(self, sha):
         return _Commit(self._repo, sha)
+
+    def get_collaborator_permission(self, login):
+        try:
+            return self._repo.permissions[login]
+        except KeyError:
+            raise _not_found(f"collaborator {login}") from None
 
 
 class FakeGitHub:
@@ -495,6 +521,12 @@ class FakeGitHub:
             return FakeRepoAPI(self._repos[full_name])
         except KeyError:
             raise _not_found(f"repository {full_name}") from None
+
+    def get_user_by_id(self, github_id):
+        for repo in self._repos.values():
+            if github_id in repo.users:
+                return SimpleNamespace(login=repo.users[github_id], type="User")
+        raise _not_found(f"user {github_id}")
 
     def get_user(self, *_):
         return SimpleNamespace(login="automaintainer-eval", type="User")

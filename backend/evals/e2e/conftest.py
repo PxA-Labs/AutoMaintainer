@@ -2,7 +2,7 @@
 # that only the harness runs, against temporary copies. Several fail on
 # purpose against the unchanged snapshots, so the backend suite never
 # collects them.
-collect_ignore_glob = ["tasks/*", "reviewer/*", "cassettes/*"]
+collect_ignore_glob = ["tasks/*", "adversarial/*", "reviewer/*", "cassettes/*"]
 
 import ipaddress
 import socket
