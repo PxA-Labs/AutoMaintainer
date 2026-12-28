@@ -705,3 +705,15 @@ async def test_run_pipeline_forgets_spend_state_and_reports_cost(
     result = await _run(AbortingGraph(7))
     assert result["estimated_cost_microusd"] == 1234
     assert RUN not in spend._run_cost and RUN not in spend._cap_hit
+
+
+@pytest.mark.asyncio
+async def test_run_llm_failure_releases_its_reservation(monkeypatch, llm_world):
+    # A failed call spends nothing, so its reservation must not stay counted:
+    # repeated transport failures would otherwise fill the cap with no spend.
+    monkeypatch.setenv("PER_RUN_COST_CAP_USD", "10")
+    monkeypatch.setattr(agents, "emit_event", AsyncMock())
+    llm_world.transport.side_effect = RuntimeError("transport down")
+    with pytest.raises(RuntimeError, match="transport down"):
+        await agents.run_llm("a" * 30, "b" * 30, estimated_tokens=2000)
+    assert llm_world.redis.store.get(RUN_KEY, 0) == 0

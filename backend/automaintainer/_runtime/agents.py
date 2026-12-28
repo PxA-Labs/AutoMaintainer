@@ -1448,8 +1448,15 @@ async def run_llm(
             model, _tokens(prompt_chars), _tokens(len(out))
         )
         await _settle_spend(run_id, reservation, actual)
+        reservation = None
         return out
     except Exception as e:
+        if reservation:
+            # The call failed and spent nothing: release the reservation.
+            try:
+                await _settle_spend(run_id, reservation, 0)
+            except Exception:
+                logger.exception("Could not release the spend reservation")
         if run_id:
             await emit_event(
                 ErrorEvent(
@@ -1660,8 +1667,13 @@ async def run_llm_with_tools(
         raise
     except Exception as e:
         if reservation:
-            # run_llm below reserves again; release this one first.
-            await _settle_spend(run_id, reservation, 0)
+            # run_llm below reserves again; settle this attempt first, at the
+            # tokens it reported before failing (0 releases it entirely).
+            await _settle_spend(
+                run_id,
+                reservation,
+                spend.estimate_cost_microusd(model, *used) if any(used) else 0,
+            )
         err_str = str(e)
         if "RateLimitError" in err_str or "429" in err_str:
             print(
