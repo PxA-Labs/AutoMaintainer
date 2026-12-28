@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import agents
 import main
 import tasks
+import verification
 from automaintainer._runtime import github_guard as guard
 from automaintainer._runtime import pause
 from automaintainer._runtime.agents import PipelineAbortError
@@ -126,6 +127,14 @@ def _run_world(monkeypatch, tmp_path, db, merge_policy="human"):
         return p
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    async def verified(clone_url, branch, head_sha, *a, **k):
+        # A passed verification on the PR head: auto merges need it (#674).
+        return verification.VerificationResult(
+            verification.PASSED, "ok", head_sha=head_sha
+        )
+
+    monkeypatch.setattr(verification, "verify_pr_branch", verified)
     repo, pr, _ = _setup(monkeypatch)
     use_db(monkeypatch, db)
     monkeypatch.setattr(agents, "supabase", db)
