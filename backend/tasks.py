@@ -63,7 +63,6 @@ except ImportError:
 from supabase import create_client, Client
 
 from agents import run_agent_loop, broadcast_log
-from automaintainer._runtime import spend
 from github_app import sync_installation_repositories
 from observability import record_agent_run_complete
 from telemetry_metrics import MetricsEmitter
@@ -456,7 +455,7 @@ def _execute_agent_run(
                 "error": f"Agent loop returned invalid result: {result!r}",
             }
 
-        cost_micro = spend.take_run_cost_microusd(run_id)
+        cost_micro = result.get("estimated_cost_microusd", 0)
         cost_cents, cost_usd = -(-cost_micro // 10_000), cost_micro / 1_000_000
 
         # Update status based on result

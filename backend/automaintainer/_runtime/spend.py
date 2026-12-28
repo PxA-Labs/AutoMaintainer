@@ -21,7 +21,7 @@ import redis
 
 from automaintainer.context import active_config
 
-from .redis_locks import get_redis_client
+from .redis_locks import REDIS_URL
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,24 @@ DEFAULT_PRICES_PER_MTOK = {
 }
 _PRICE_KEYS = ("input_per_mtok", "output_per_mtok")
 _TTL_SECONDS = 2 * 24 * 3600
+_REDIS_TIMEOUT_SECONDS = 5
+
+_redis_client = None
+
+
+def get_redis_client():
+    """A client with timeouts, so a stalled Redis fails closed instead of
+    hanging the run (redis_locks' client has none)."""
+    global _redis_client
+    if _redis_client is None:
+        _redis_client = redis.Redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_timeout=_REDIS_TIMEOUT_SECONDS,
+            socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
+        )
+    return _redis_client
+
 
 # The organization of the current run (set by _run_pipeline when an org cap
 # is configured; the engine itself has no org concept).
@@ -140,6 +158,8 @@ _run_cost: dict[str, int] = {}
 
 
 def _keys(run_id: str, org: Optional[str], run_cap, org_cap) -> tuple[str, str]:
+    """The counter keys; the org key is per UTC day, so reserve() hands them
+    to settle() instead of letting it recompute the day."""
     day = datetime.now(timezone.utc).strftime("%Y%m%d")
     return (
         f"spend:run:{run_id}" if run_cap is not None else "",
@@ -147,14 +167,14 @@ def _keys(run_id: str, org: Optional[str], run_cap, org_cap) -> tuple[str, str]:
     )
 
 
-def reserve(run_id: str, org: Optional[str], estimate_micro: int) -> None:
+def reserve(run_id: str, org: Optional[str], estimate_micro: int) -> tuple[str, str]:
     """Reserve ``estimate_micro`` against the caps or raise SpendCapExceeded.
 
     Raises too when Redis fails or an org cap is set but the org is unknown.
-    A no-op without caps."""
+    Returns the counter keys used, to pass to settle(). A no-op without caps."""
     run_cap, org_cap = caps()
     if run_cap is None and org_cap is None:
-        return
+        return "", ""
     if org_cap is not None and not org:
         with _lock:
             _cap_hit.add(run_id)
@@ -171,7 +191,7 @@ def reserve(run_id: str, org: Optional[str], estimate_micro: int) -> None:
             -1 if org_cap is None else org_cap,
             _TTL_SECONDS,
         )
-    except redis.RedisError as e:
+    except Exception as e:  # fail closed on any Redis or config error
         with _lock:
             _cap_hit.add(run_id)
         raise SpendCapExceeded(f"spend cannot be checked: {e}") from e
@@ -180,11 +200,20 @@ def reserve(run_id: str, org: Optional[str], estimate_micro: int) -> None:
             _cap_hit.add(run_id)
         scope = "per-run" if result[1] == 1 else "per-organization daily"
         raise SpendCapExceeded(f"the {scope} spend cap was reached")
+    return run_key, org_key
 
 
-def settle(run_id: str, org: Optional[str], reserved: int, actual: int) -> None:
+def settle(
+    run_id: str,
+    org: Optional[str],
+    reserved: int,
+    actual: int,
+    keys: Optional[tuple[str, str]] = None,
+) -> None:
     """Replace a reservation with the actual cost. Marks the run cap_hit when
-    that puts it over a cap, or when Redis cannot be reached to tell."""
+    that puts it over a cap, or when Redis cannot be reached to tell. ``keys``
+    are the ones reserve() returned, so a call that crosses UTC midnight
+    settles the counters it reserved on."""
     with _lock:
         _run_cost[run_id] = _run_cost.get(run_id, 0) + actual
     run_cap, org_cap = caps()
@@ -194,10 +223,12 @@ def settle(run_id: str, org: Optional[str], reserved: int, actual: int) -> None:
     over = False
     try:
         client = get_redis_client()
-        for key, cap in zip(_keys(run_id, org, run_cap, org_cap), (run_cap, org_cap)):
+        for key, cap in zip(
+            keys or _keys(run_id, org, run_cap, org_cap), (run_cap, org_cap)
+        ):
             if key and client.incrby(key, delta) > cap:
                 over = True
-    except redis.RedisError:
+    except Exception:
         over = True
     if over:
         with _lock:

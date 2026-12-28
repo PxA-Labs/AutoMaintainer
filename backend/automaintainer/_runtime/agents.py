@@ -1391,23 +1391,27 @@ def _tokens(chars: int) -> int:
     return -(-chars // 3)
 
 
-async def _reserve_spend(run_id, model, prompt_chars, estimated_tokens) -> int:
-    """Reserve one call's estimated cost (spend.reserve); 0 outside a run.
-    Raises SpendCapExceeded. A call that then fails stays charged (cautious)."""
+async def _reserve_spend(run_id, model, prompt_chars, estimated_tokens) -> tuple:
+    """Reserve one call's estimated cost (spend.reserve); (0, None) outside a
+    run. Returns (reserved, keys) for _settle_spend. Raises SpendCapExceeded.
+    A caller whose call fails must settle with actual=0 to release it."""
     if not run_id:
-        return 0
+        return 0, None
     reserved = spend.estimate_cost_microusd(
         model, _tokens(prompt_chars), estimated_tokens
     )
-    await asyncio.to_thread(spend.reserve, run_id, spend.org_id.get(None), reserved)
-    return reserved
+    keys = await asyncio.to_thread(
+        spend.reserve, run_id, spend.org_id.get(None), reserved
+    )
+    return reserved, keys
 
 
-async def _settle_spend(run_id, reserved, actual) -> None:
+async def _settle_spend(run_id, reservation, actual) -> None:
     if not run_id:
         return
+    reserved, keys = reservation
     await asyncio.to_thread(
-        spend.settle, run_id, spend.org_id.get(None), reserved, actual
+        spend.settle, run_id, spend.org_id.get(None), reserved, actual, keys
     )
     if spend.cap_hit(run_id):
         await _save_checkpoint(run_id, spend_cap_hit=True)
@@ -1424,7 +1428,7 @@ async def run_llm(
     run_id = current_run_id.get(None)
     model = _routed_model(_llm_role.get())
     prompt_chars = len(system_prompt) + len(user_prompt)
-    reserved = await _reserve_spend(run_id, model, prompt_chars, estimated_tokens)
+    reservation = await _reserve_spend(run_id, model, prompt_chars, estimated_tokens)
     try:
         engine = active_engine()
         if engine is not None and engine.llm is not None:
@@ -1441,7 +1445,7 @@ async def run_llm(
         actual = spend.estimate_cost_microusd(
             model, _tokens(prompt_chars), _tokens(len(out))
         )
-        await _settle_spend(run_id, reserved, actual)
+        await _settle_spend(run_id, reservation, actual)
         return out
     except Exception as e:
         if run_id:
@@ -1529,6 +1533,7 @@ async def run_llm_with_tools(
             raise LLMExecutionError(f"LLM execution failed: {e}") from e
     role = _llm_role.get()
     run_id = current_run_id.get(None)
+    reservation = None
     try:
         from mcp.client.stdio import stdio_client, StdioServerParameters
         from mcp.client.session import ClientSession
@@ -1540,9 +1545,10 @@ async def run_llm_with_tools(
         server_params = StdioServerParameters(command=cmd, args=["mcp"])
 
         model = _routed_model(role)
-        reserved = await _reserve_spend(
+        reservation = await _reserve_spend(
             run_id, model, len(system_prompt) + len(user_prompt), estimated_tokens
         )
+        reserved = reservation[0]
         used = [0, 0]  # input and output tokens of the current attempt
 
         async with stdio_client(server_params) as (read, write):
@@ -1645,11 +1651,15 @@ async def run_llm_with_tools(
                     if any(used)
                     else reserved
                 )
-                await _settle_spend(run_id, reserved, actual)
+                await _settle_spend(run_id, reservation, actual)
+                reservation = None
                 return response
     except spend.SpendCapExceeded:
         raise
     except Exception as e:
+        if reservation:
+            # run_llm below reserves again; release this one first.
+            await _settle_spend(run_id, reservation, 0)
         err_str = str(e)
         if "RateLimitError" in err_str or "429" in err_str:
             print(
@@ -4401,7 +4411,17 @@ async def _hold_pr_on_spend_cap(final_state: Optional[dict], run_id: str) -> Non
         logger.warning("Could not hold PR #%s on the spend cap: %s", pr_number, e)
 
 
-async def _run_pipeline(
+async def _run_pipeline(graph, repo_name: str, *, run_id: str, **kwargs) -> dict:
+    """_run_pipeline_body plus the run's estimated cost (micro-USD) in the
+    result; forgets the run's spend state however the body ends."""
+    try:
+        result = await _run_pipeline_body(graph, repo_name, run_id=run_id, **kwargs)
+    finally:
+        cost = spend.take_run_cost_microusd(run_id)
+    return {**result, "estimated_cost_microusd": cost}
+
+
+async def _run_pipeline_body(
     graph,
     repo_name: str,
     *,
