@@ -67,15 +67,14 @@ DEFAULT_MAX_LINES = 500
 # This is a partial guard. Test files are not denied (writing tests is part
 # of the agent's job, and the Maintainer sees the verification output
 # instead); changing an existing one is held for a human by
-# test_change_violations (#685). Nor are setup files or other modules the
+# held_test_file_violations (#685). Nor are setup files or other modules the
 # tests load (their names are configurable). Denying by name cannot stop a
 # root module that shadows something pytest imports, standard library
-# included (``argparse.py``,
-# ``inspect.py``); the detected command closes that by putting the root
-# last on ``sys.path`` (verification.PYTEST_LAUNCHER). No
-# default protects a custom ``test_command``: a repository that sets one
-# should deny its entry point (a script, a Makefile) with
-# ``change_limits.deny``. A repository that wants the agent to edit one of
+# included (``argparse.py``, ``inspect.py``); the detected command closes
+# that by putting the root last on ``sys.path``
+# (verification.PYTEST_LAUNCHER). No default protects a custom
+# ``test_command``: a repository that sets one should deny its entry point
+# (a script, a Makefile) with ``change_limits.deny``. A repository that wants the agent to edit one of
 # these files lists it under ``change_limits.allow`` in its base-branch
 # ``.automaintainer.yml``, except the ``HARDLINE`` paths below (workflows,
 # ``.env*``, ``*.pem``, ``*.key`` and others), which ``allow`` cannot exempt.
@@ -352,10 +351,12 @@ def is_test_file(path: str) -> bool:
     return any(path_matches(path, p) for p in TEST_FILE_PATTERNS)
 
 
-def test_change_violations(path: str, old: Optional[str], new: str) -> list[str]:
-    """A violation when ``new`` changes or deletes an existing test file
-    (``old`` is its base copy; None means a new file, which is
-    allowed; an existing empty file is not new). The count of assertion lines removed only enriches the message.
+def held_test_file_violations(path: str, old: Optional[str], new: str) -> list[str]:
+    """A violation when ``new`` changes or deletes an existing test file.
+
+    ``old`` is the base copy: None means the file is absent on the base
+    branch (a new file, allowed); "" means an existing empty file (held).
+    The count of assertion lines removed only enriches the message.
     """
     if old is None or old == new or not is_test_file(path):
         return []

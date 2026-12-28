@@ -452,28 +452,30 @@ def test_is_not_test_file(path):
 
 
 def test_new_test_file_is_allowed():
-    assert cl.test_change_violations("tests/test_x.py", None, "assert 1") == []
+    assert cl.held_test_file_violations("tests/test_x.py", None, "assert 1") == []
 
 
 def test_existing_empty_test_file_is_held():
-    (found,) = cl.test_change_violations("tests/test_x.py", "", "assert 1")
+    (found,) = cl.held_test_file_violations("tests/test_x.py", "", "assert 1")
     assert "existing test file" in found
 
 
 def test_unchanged_or_non_test_file_has_no_violation():
-    assert cl.test_change_violations("tests/test_x.py", "a\n", "a\n") == []
-    assert cl.test_change_violations("app.py", "a\n", "b\n") == []
+    assert cl.held_test_file_violations("tests/test_x.py", "a\n", "a\n") == []
+    assert cl.held_test_file_violations("app.py", "a\n", "b\n") == []
 
 
 def test_modified_test_file_is_held():
-    (found,) = cl.test_change_violations("tests/test_x.py", "x = 1\n", "x = 2\n")
+    (found,) = cl.held_test_file_violations("tests/test_x.py", "x = 1\n", "x = 2\n")
     assert "tests/test_x.py" in found
     assert "existing test file" in found
     assert "assertion" not in found
 
 
 def test_deleted_test_file_is_held():
-    (found,) = cl.test_change_violations("tests/test_x.py", "assert a\nassert b\n", "")
+    (found,) = cl.held_test_file_violations(
+        "tests/test_x.py", "assert a\nassert b\n", ""
+    )
     assert "It removes 2 assertion lines." in found
 
 
@@ -491,7 +493,7 @@ def test_deleted_test_file_is_held():
     ],
 )
 def test_assertion_removal_count(old, new, counted):
-    (found,) = cl.test_change_violations("tests/test_x.py", old, new)
+    (found,) = cl.held_test_file_violations("tests/test_x.py", old, new)
     if counted is None:
         assert "assertion" not in found
     else:
