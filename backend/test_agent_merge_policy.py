@@ -1,7 +1,7 @@
 """Regression tests: Maintainer review context and MERGE_POLICY handling."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from github import GithubException
@@ -9,7 +9,7 @@ from github import GithubException
 import agents
 from test_agent_idempotency import FakeUsers, user_id
 
-# MERGE_POLICY=ci also requires a passed change verification (verification.py).
+# MERGE_POLICY=ci and auto also require a passed change verification (verification.py).
 VERIFIED = ("automaintainer/verification", "success")
 
 APPROVE = '{"verdict": "approve", "reasons": ["Looks correct."]}'
@@ -170,10 +170,64 @@ async def test_ci_policy_never_merges_rejected_review(monkeypatch):
 @pytest.mark.asyncio
 async def test_auto_policy_merges_on_approval(monkeypatch):
     monkeypatch.setenv("MERGE_POLICY", "auto")
-    repo, pr, _ = _setup(monkeypatch)
+    repo, pr, _ = _setup(monkeypatch, statuses=[VERIFIED])
     result = await agents.maintainer_node(_state())
     pr.merge.assert_called_once()
     assert result["merge_status"] == "merged"
+
+
+@pytest.mark.asyncio
+async def test_auto_policy_does_not_merge_without_a_verification_status(monkeypatch):
+    monkeypatch.setenv("MERGE_POLICY", "auto")
+    repo, pr, _ = _setup(monkeypatch, statuses=())
+    result = await agents.maintainer_node(_state())
+    pr.merge.assert_not_called()
+    assert result["merge_status"] == "awaiting_human_review"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["failure", "error"])
+async def test_auto_policy_does_not_merge_when_verification_not_success(
+    monkeypatch, state
+):
+    # "error" is what a skipped run or VERIFY_CHANGES=false posts.
+    monkeypatch.setenv("MERGE_POLICY", "auto")
+    repo, pr, _ = _setup(
+        monkeypatch,
+        statuses=[("ci/build", "success"), ("automaintainer/verification", state)],
+    )
+    result = await agents.maintainer_node(_state())
+    pr.merge.assert_not_called()
+    assert result["merge_status"] == "awaiting_human_review"
+
+
+@pytest.mark.asyncio
+async def test_auto_policy_merges_when_verification_passed_even_if_other_ci_fails(
+    monkeypatch,
+):
+    # auto requires only the verification status, not every CI check (that is ci).
+    monkeypatch.setenv("MERGE_POLICY", "auto")
+    repo, pr, _ = _setup(
+        monkeypatch,
+        statuses=[VERIFIED],
+        check_runs=[("tests", "completed", "failure")],
+    )
+    result = await agents.maintainer_node(_state())
+    pr.merge.assert_called_once()
+    assert result["merge_status"] == "merged"
+
+
+@pytest.mark.asyncio
+async def test_auto_hold_checks_the_pinned_head_and_records_the_reason(monkeypatch):
+    monkeypatch.setenv("MERGE_POLICY", "auto")
+    repo, pr, _ = _setup(monkeypatch, statuses=())
+    record = AsyncMock()
+    monkeypatch.setattr(agents, "_record_merge_decision", record)
+    await agents.maintainer_node(_state())
+    repo.get_commit.assert_called_with("headsha")
+    pr.merge.assert_not_called()
+    reasons = [r for call in record.call_args_list for r in call.args[6]]
+    assert any(r.startswith("verification status not success") for r in reasons)
 
 
 @pytest.mark.asyncio
@@ -223,7 +277,7 @@ async def test_incomplete_review_diff_blocks_auto_merge(monkeypatch, policy, pat
 @pytest.mark.asyncio
 async def test_merge_exception_is_reported_as_failure(monkeypatch):
     monkeypatch.setenv("MERGE_POLICY", "auto")
-    repo, pr, _ = _setup(monkeypatch)
+    repo, pr, _ = _setup(monkeypatch, statuses=[VERIFIED])
     pr.merge.side_effect = GithubException(405, {"message": "Not mergeable"}, None)
     with pytest.raises(agents.PipelineAbortError) as exc:
         await agents.maintainer_node(_state())
@@ -233,7 +287,7 @@ async def test_merge_exception_is_reported_as_failure(monkeypatch):
 @pytest.mark.asyncio
 async def test_unmerged_result_is_reported_as_failure(monkeypatch):
     monkeypatch.setenv("MERGE_POLICY", "auto")
-    repo, pr, _ = _setup(monkeypatch)
+    repo, pr, _ = _setup(monkeypatch, statuses=[VERIFIED])
     pr.merge.return_value = SimpleNamespace(merged=False, message="Base modified")
     with pytest.raises(agents.PipelineAbortError, match="Base modified") as exc:
         await agents.maintainer_node(_state())
@@ -243,7 +297,7 @@ async def test_unmerged_result_is_reported_as_failure(monkeypatch):
 @pytest.mark.asyncio
 async def test_merge_failure_fails_the_run(monkeypatch):
     monkeypatch.setenv("MERGE_POLICY", "auto")
-    repo, pr, _ = _setup(monkeypatch)
+    repo, pr, _ = _setup(monkeypatch, statuses=[VERIFIED])
     pr.merge.side_effect = GithubException(405, {"message": "Not mergeable"}, None)
 
     class OneNodeApp:
