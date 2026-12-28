@@ -66,7 +66,7 @@ DEFAULT_MAX_LINES = 500
 #
 # This is a partial guard. Test files are not denied: writing tests is part
 # of the agent's job, and the Maintainer sees the verification output
-# instead. Nor are setup files or other modules the tests load (their names
+# instead. They are held for a human when changed (#685). Nor are setup files or other modules the tests load (their names
 # are configurable). Denying by name cannot stop a root module that shadows
 # something pytest imports, standard library included (``argparse.py``,
 # ``inspect.py``); the detected command closes that by putting the root
@@ -329,6 +329,46 @@ def count_line_changes(old: str, new: str) -> tuple[int, int]:
         if tag in ("replace", "insert"):
             added += j2 - j1
     return added, removed
+
+
+TEST_FILE_PATTERNS = (
+    "test_*.py",
+    "*_test.py",
+    "conftest.py",
+    "**/tests/**",
+    "**/__tests__/**",
+    "*.test.ts",
+    "*.test.js",
+    "*.spec.ts",
+    "*.spec.js",
+)
+
+_ASSERT_LINE = re.compile(r"^\s*(assert\b|self\.assert\w*\(|expect\()")
+
+
+def is_test_file(path: str) -> bool:
+    return any(path_matches(path, p) for p in TEST_FILE_PATTERNS)
+
+
+def test_change_violations(path: str, old: Optional[str], new: str) -> list[str]:
+    """A violation when ``new`` changes or deletes an existing test file
+    (``old`` is its base copy; empty or None means a new file, which is
+    allowed). The count of assertion lines removed only enriches the message."""
+    if not old or old == new or not is_test_file(path):
+        return []
+    old_lines, new_lines = old.splitlines(), new.splitlines()
+    removed = added = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, old_lines, new_lines, autojunk=False
+    ).get_opcodes():
+        if tag in ("replace", "delete"):
+            removed += sum(bool(_ASSERT_LINE.match(x)) for x in old_lines[i1:i2])
+        if tag in ("replace", "insert"):
+            added += sum(bool(_ASSERT_LINE.match(x)) for x in new_lines[j1:j2])
+    msg = f"{_code(path)} is an existing test file; changes to tests need a human."
+    if removed > added:
+        msg += f" It removes {removed - added} assertion lines."
+    return [msg]
 
 
 def _code(text: str) -> str:

@@ -2945,6 +2945,7 @@ def _evaluate_change_limits(
     violations = change_limits.find_violations(
         [change_limits.FileChange(path, added, removed)], limits
     )
+    violations += change_limits.test_change_violations(path, base_content, code)
     return violations, change_limits.denied_by(path, limits) is None
 
 
