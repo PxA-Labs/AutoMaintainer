@@ -499,6 +499,19 @@ def test_may_commit_follows_the_denylist(path, may_commit):
     assert agents._evaluate_change_limits(repo, "main", path, "x", "")[1] is may_commit
 
 
+def test_allowed_hardline_path_may_not_be_committed():
+    repo = _Contents(
+        {
+            (
+                "main",
+                ".automaintainer.yml",
+            ): "change_limits:\n  allow: ['.github/workflows/**', '.env*']\n"
+        }
+    )
+    for path in (".github/workflows/ci.yml", ".env"):
+        assert agents._evaluate_change_limits(repo, "main", path, "x", "")[1] is False
+
+
 def test_repository_denylist_entry_is_not_committed():
     repo = _Contents(
         {("main", ".automaintainer.yml"): "change_limits:\n  deny: ['scripts/**']\n"}
@@ -580,3 +593,68 @@ def test_unreadable_base_file_with_a_known_denylist(path, may_commit):
     violations, found = agents._evaluate_change_limits(repo, "main", path, "x", None)
     assert len(violations) == 1 and "could not be evaluated" in violations[0]
     assert found is may_commit
+
+
+# --- Hardline paths and the write guard (#677) -----------------------------------
+
+
+async def test_implementer_refuses_an_allowed_workflow_change(world):
+    """The extractor never targets a dot-directory, so the path is forced into
+    state (as a tampered checkpoint could): the base config's allow entry must
+    not let the workflow reach the run branch."""
+    world.repo.files[("main", ".automaintainer.yml")] = (
+        "change_limits:\n  allow: ['.github/workflows/**']\n"
+    )
+    world.repo.files[("main", ".github/workflows/ci.yml")] = "x = 1\n"
+    state = {
+        "repo_name": "o/r",
+        "idea": "Update the workflow.",
+        "issue_number": 1,
+        "iteration": 0,
+        "review": "",
+        "branch_name": "",
+        "pr_number": 0,
+        "target_file_path": ".github/workflows/ci.yml",
+    }
+
+    with pytest.raises(agents.PipelineAbortError) as raised:
+        await agents.implementer_node(state)
+
+    assert raised.value.error_code == "PROTECTED_PATH"
+    assert world.repo.commits == [] and world.repo.pulls == []
+    assert list(world.repo.branches) == ["main"]
+
+
+def test_commit_helper_refuses_a_hardline_path():
+    repo = MagicMock()
+    with pytest.raises(agents.PipelineAbortError) as caught:
+        agents._commit_file_if_changed(
+            repo, ".github/workflows/x.yml", "x", "msg", "run-branch"
+        )
+    assert caught.value.error_code == "HARDLINE_ACTION"
+    repo.create_file.assert_not_called()
+    repo.update_file.assert_not_called()
+
+
+async def test_every_write_goes_through_the_guard(world, monkeypatch):
+    from automaintainer._runtime import github_guard
+
+    seen = []
+    real = github_guard.check_write
+
+    def spy(action, **kwargs):
+        seen.append(action)
+        return real(action, **kwargs)
+
+    monkeypatch.setattr(github_guard, "check_write", spy)
+
+    await _run()
+
+    for action in (
+        github_guard.CREATE_BRANCH,
+        github_guard.COMMIT_FILE,
+        github_guard.CREATE_PULL,
+        github_guard.CREATE_STATUS,
+        github_guard.COMMENT,
+    ):
+        assert action in seen

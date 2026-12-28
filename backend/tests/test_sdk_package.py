@@ -40,6 +40,7 @@ RUNTIME_MODULES = (
     "change_limits",
     "events",
     "github_app",
+    "github_guard",
     "merge_audit",
     "merge_policy",
     "rate_limiter",

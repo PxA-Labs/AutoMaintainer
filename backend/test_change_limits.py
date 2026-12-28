@@ -301,6 +301,59 @@ def test_allow_cannot_exempt_the_automaintainer_config():
     assert _violations([FileChange("Dockerfile", 1)], limits) == []
 
 
+HARDLINE_PATHS = [
+    ".github/workflows/ci.yml",
+    ".github/actions/setup/action.yml",
+    "CODEOWNERS",
+    ".github/CODEOWNERS",
+    "docs/CODEOWNERS",
+    ".github/release.yml",
+    ".github/release-drafter.yml",
+    ".env",
+    "config/.env.production",
+    "certs/server.pem",
+    "id_rsa.key",
+]
+
+
+@pytest.mark.parametrize("path", HARDLINE_PATHS)
+def test_allow_cannot_exempt_a_hardline_path(path):
+    limits = cl.limits_from_config(f"change_limits:\n  allow: ['**', '{path}']\n")
+    matched = cl.denied_by(path, limits)
+    assert matched is not None
+    assert matched in cl.HARDLINE
+    assert cl.is_hardline(path) == matched
+    assert _violations([FileChange(path, 1)], limits)
+
+
+@pytest.mark.parametrize("path", HARDLINE_PATHS)
+def test_hardline_survives_a_replaced_denylist(monkeypatch, path):
+    assert cl.denied_by(path, ChangeLimits(deny=())) is not None
+    monkeypatch.setenv("CHANGE_LIMIT_DENYLIST", "secrets/**")
+    assert cl.denied_by(path, cl.default_limits()) is not None
+
+
+def test_hardline_violation_says_allow_cannot_exempt_it():
+    limits = cl.limits_from_config("change_limits:\n  allow: ['**']\n")
+    (found,) = _violations([FileChange(".github/workflows/ci.yml", 1)], limits)
+    assert "matches the protected path pattern" in found
+    assert "It is a hardline path: change_limits.allow cannot exempt it." in found
+
+
+def test_rename_away_from_a_hardline_path_is_flagged_even_when_allowed():
+    limits = cl.limits_from_config("change_limits:\n  allow: ['**']\n")
+    found = _violations(
+        [FileChange("ci.yml.bak", 0, 0, previous_path=".github/workflows/ci.yml")],
+        limits,
+    )
+    assert len(found) == 1 and ".github/workflows/ci.yml" in found[0]
+
+
+def test_protected_is_hardline():
+    assert cl.PROTECTED is cl.HARDLINE
+    assert cl.CONFIG_FILE in cl.HARDLINE
+
+
 @pytest.mark.parametrize(
     "text",
     [
