@@ -3206,6 +3206,12 @@ async def implementer_node(state: AgentState):
             else "No feedback; implement the task."
         )
     )
+    if iteration > 0 and (state.get("verification") or {}).get("status") == "failed":
+        section = _implementer_verification_section(
+            state["verification"], await asyncio.to_thread(_run_github_token)
+        )
+        if section:
+            user_prompt += "\n\n" + section
     # Always the base branch, never the run branch the model is writing to.
     guidance = _repo_guidance(gh_repo, default_branch)
     if guidance:
@@ -3690,6 +3696,37 @@ def _verification_review_section(verification: Optional[dict]) -> str:
         tail.rstrip() or "(no output)",
     ]
     return header + "\n" + untrusted_block("verification output", "\n".join(details))
+
+
+def _implementer_verification_section(
+    verification: Optional[dict], token: Optional[str]
+) -> str:
+    """The previous iteration's failing test output for the Implementer prompt.
+
+    Empty unless status is failed, so other prompts stay byte-identical. Redact
+    before cutting the tail so a token at the boundary cannot leak. The command
+    is left out: it is attacker-influenced and the Implementer does not need it.
+    """
+    from . import verification as verification_module
+
+    if not isinstance(verification, dict) or verification.get("status") != "failed":
+        return ""
+    output = _redact_credentials(str(verification.get("output_tail") or ""), token)
+    summary = _redact_credentials(str(verification.get("summary") or ""), token)
+    tail = output[-verification_module.PR_OUTPUT_TAIL_CHARS :]
+    exit_code = verification.get("exit_code")
+    header = "Verification of your previous change: status=failed" + (
+        f", exit code {exit_code}" if isinstance(exit_code, int) else ""
+    )
+    cut = verification.get("truncated") or len(output) > len(tail)
+    body = f"Summary: {summary}\nOutput{' (last lines only)' if cut else ''}:\n" + (
+        tail.rstrip() or "(no output)"
+    )
+    return (
+        header
+        + ". Fix the code so these tests pass; do not edit or weaken the tests.\n"
+        + untrusted_block("verification output", body)
+    )
 
 
 async def maintainer_node(state: AgentState):

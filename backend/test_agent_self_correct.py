@@ -101,7 +101,7 @@ async def test_self_correction_editing_a_test_is_held(world, monkeypatch):  # no
         ),
         VerificationResult("passed", "ok", head_sha="a" * 40),
     ]
-    code = iter(["assert f() == 3\n", "assert True\n"])
+    code = iter(["assert f() == 3\n", "pass\n"])
     maintainer = iter([REJECT, APPROVE])
     prompts = []
 
