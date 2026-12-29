@@ -2853,6 +2853,10 @@ async def _verify_and_report(gh_repo, pr_number: int, branch_name: str, path: st
     result = await verification.verify_pr_branch(
         clone_url, branch_name, head_sha, token, changed_paths=[path]
     )
+    # Redact once, before the output reaches the audit row, the event, the
+    # public PR body and the Maintainer and Implementer prompts.
+    result.summary = _redact_credentials(result.summary, token)
+    result.output_tail = _redact_credentials(result.output_tail, token)
     # Audit row first, so it exists even when posting to GitHub fails below.
     # Best effort: record_result never raises and its outcome changes nothing.
     await asyncio.to_thread(
@@ -3295,11 +3299,7 @@ async def implementer_node(state: AgentState):
         )
     )
     if iteration > 0 and (state.get("verification") or {}).get("status") == "failed":
-        section = _implementer_verification_section(
-            state["verification"],
-            await asyncio.to_thread(_run_github_token),
-            path=path,
-        )
+        section = _implementer_verification_section(state["verification"], path)
         if section:
             user_prompt += "\n\n" + section
     # Always the base branch, never the run branch the model is writing to.
@@ -3775,21 +3775,21 @@ def _verification_review_section(verification: Optional[dict]) -> str:
 
 
 def _implementer_verification_section(
-    verification: Optional[dict], token: Optional[str], path: str = ""
+    verification: Optional[dict], path: str = ""
 ) -> str:
     """The previous iteration's failing test output for the Implementer prompt.
 
-    Empty unless status is failed, so other prompts stay byte-identical. Redact
-    before cutting the tail so a token at the boundary cannot leak. The command
-    is left out: it is attacker-influenced and the Implementer does not need it.
+    Empty unless status is failed, so other prompts stay byte-identical. The
+    output was redacted by _verify_and_report. The command is left out: it is
+    attacker-influenced and the Implementer does not need it.
     """
     from . import change_limits
     from . import verification as verification_module
 
     if not isinstance(verification, dict) or verification.get("status") != "failed":
         return ""
-    output = _redact_credentials(str(verification.get("output_tail") or ""), token)
-    summary = _redact_credentials(str(verification.get("summary") or ""), token)
+    output = str(verification.get("output_tail") or "")
+    summary = str(verification.get("summary") or "")
     tail = output[-verification_module.PR_OUTPUT_TAIL_CHARS :]
     exit_code = verification.get("exit_code")
     header = "Verification of your previous change: status=failed" + (
