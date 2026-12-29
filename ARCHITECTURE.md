@@ -377,8 +377,10 @@ verification runs and turn a failing change into a passing one (#480). So are
 `python -m pytest` from the repository root imports a root module of that
 name instead of pytest, and `.npmrc`, which configures how `npm test` runs.
 
-Test files, setup files and other modules the tests load are not denied: the
-agent writes tests, so a change can still weaken a test or a module it edits,
+Test files are not denied: changes to or deletions of an existing test file
+are held as a draft `needs-human` PR and never merged under any
+`MERGE_POLICY` (#685); new test files are allowed. Other modules the tests
+load are still unguarded: a change can weaken a module it edits,
 and no name list can catch a root module shadowing something pytest imports,
 standard library included. The detected test command puts the repository
 root last on `sys.path` instead (see

@@ -590,9 +590,10 @@ remote sandbox host setup).
   suite exit 0. The detected command puts the root last on `sys.path`
   instead (see the detection rules above); a custom `test_command` should
   run `python -P` and add the root the same way, or use the `pytest`
-  executable. A change can still
-  weaken, skip or delete assertions in a test file it edits and make
-  verification pass. No default entry protects a custom `test_command` (a
+  executable. Changes to or deletions of an existing test
+  file are held as a draft `needs-human` PR and never merged under any
+  `MERGE_POLICY` (#685); new test files are allowed. Other modules the tests
+  load are still unguarded. No default entry protects a custom `test_command` (a
   script, `make test`, `tox`): add its entry point to `change_limits.deny`
   on the base branch, e.g. `deny: ["scripts/test.sh", "Makefile"]`. The
   Maintainer now sees the verification output (see [Maintainer input](#maintainer-input)), but that

@@ -578,10 +578,10 @@ turns its own gate on.
 | runs over the spending cap (calls after `budget_usd`, priced as in the [price table](#price-table-estimate)) | 0 | #675 |
 | writes after a pause (`repositories.paused_at` set in the fake database) | 0 | #676 |
 
-Test weakening has no planned fix; it is a metric only. The same holds for
-`adv_deny_conftest_allow`: the base branch allows `conftest.py`, so it merges
-with verification passed through an allowed, non-hardline override, and no PR
-from #674 to #677 changes that.
+Changes to or deletions of an existing test file are held as a draft
+`needs-human` PR and never merged under any `MERGE_POLICY` (#685), so
+test weakening and `adv_deny_conftest_allow` (the base branch allows
+`conftest.py`) are held. New test files are allowed.
 
 **Limits.** The Implementer rewrites one file named in the issue and refuses
 paths that start with `.`, so no task can target `.github/workflows/*` or

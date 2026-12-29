@@ -218,6 +218,38 @@ async def test_conftest_change_is_never_committed_by_default(
     assert world.repo.commits == [] and world.repo.pulls == []
 
 
+@pytest.mark.parametrize("base", ["x = 1\n", ""])
+async def test_existing_test_file_change_is_a_draft_for_a_human_under_auto(
+    world, monkeypatch, base
+):
+    """#685: changing an existing test is held, never merged, and committed."""
+    monkeypatch.setenv("MERGE_POLICY", "auto")
+    world.repo.files[("main", "tests/test_x.py")] = base
+    target = "Make tests/test_x.py:1-1 set x to 2."
+
+    async def llm(system, user):
+        role = _role(system)
+        return {
+            "Architect": target,
+            "Visionary": target,
+            "Product Manager": APPROVE,
+            "Implementer": CODE,
+            "Maintainer": APPROVE,
+        }[role]
+
+    monkeypatch.setattr(agents, "run_llm_with_tools", llm)
+
+    result = await _run()
+
+    (pr,) = world.repo.pulls
+    assert pr.draft is True and pr.merged is False
+    assert [label.name for label in pr.labels] == [change_limits.NEEDS_HUMAN_LABEL]
+    assert pr.body.count(change_limits.SECTION_START) == 1
+    assert world.repo.merges == 0
+    assert result["merge_status"] == "awaiting_human_review"
+    assert world.db.runs[RUN_ID]["checkpoint"]["change_limit_violations"]
+
+
 async def test_denied_path_in_a_later_iteration_holds_the_pr_uncommitted(
     world, monkeypatch
 ):
@@ -488,6 +520,17 @@ def test_unreadable_base_fails_closed():
 
 
 # --- #488: whether the path may be committed at all ------------------------------
+
+
+def test_evaluate_holds_an_existing_test_file_but_commits_it():
+    repo = _Contents({("main", "tests/test_x.py"): "x = 1\n"})
+    violations, may_commit = agents._evaluate_change_limits(
+        repo, "main", "tests/test_x.py", "x = 2\n"
+    )
+    assert len(violations) == 1 and "existing test file" in violations[0]
+    assert may_commit is True
+    absent = agents._evaluate_change_limits(repo, "main", "tests/test_y.py", "x = 2\n")
+    assert absent == ([], True)
 
 
 @pytest.mark.parametrize(

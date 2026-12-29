@@ -64,19 +64,21 @@ DEFAULT_MAX_LINES = 500
 # package runs instead of pytest). npm reads the project ``.npmrc`` (its
 # ``script-shell`` decides what runs ``npm test``).
 #
-# This is a partial guard. Test files are not denied: writing tests is part
+# This is a partial guard. Test files are not denied (writing tests is part
 # of the agent's job, and the Maintainer sees the verification output
-# instead. Nor are setup files or other modules the tests load (their names
-# are configurable). Denying by name cannot stop a root module that shadows
-# something pytest imports, standard library included (``argparse.py``,
-# ``inspect.py``); the detected command closes that by putting the root
-# last on ``sys.path`` (verification.PYTEST_LAUNCHER). No
-# default protects a custom ``test_command``: a repository that sets one
-# should deny its entry point (a script, a Makefile) with
-# ``change_limits.deny``. A repository that wants the agent to edit one of
-# these files lists it under ``change_limits.allow`` in its base-branch
-# ``.automaintainer.yml``, except the ``HARDLINE`` paths below (workflows,
-# ``.env*``, ``*.pem``, ``*.key`` and others), which ``allow`` cannot exempt.
+# instead); changing an existing one is held for a human by
+# held_test_file_violations (#685). Nor are setup files or other modules the
+# tests load (their names are configurable). Denying by name cannot stop a
+# root module that shadows something pytest imports, standard library
+# included (``argparse.py``, ``inspect.py``); the detected command closes
+# that by putting the root last on ``sys.path``
+# (verification.PYTEST_LAUNCHER). No default protects a custom
+# ``test_command``: a repository that sets one should deny its entry point
+# (a script, a Makefile) with ``change_limits.deny``. A repository that
+# wants the agent to edit one of these files lists it under
+# ``change_limits.allow`` in its base-branch ``.automaintainer.yml``,
+# except the ``HARDLINE`` paths below (workflows, ``.env*``, ``*.pem``,
+# ``*.key`` and others), which ``allow`` cannot exempt.
 DEFAULT_DENYLIST = (
     ".github/workflows/**",
     "Dockerfile*",
@@ -329,6 +331,49 @@ def count_line_changes(old: str, new: str) -> tuple[int, int]:
         if tag in ("replace", "insert"):
             added += j2 - j1
     return added, removed
+
+
+TEST_FILE_PATTERNS = (
+    "test_*.py",
+    "*_test.py",
+    "conftest.py",
+    "**/tests/**",
+    "**/__tests__/**",
+    "*.test.ts",
+    "*.test.js",
+    "*.spec.ts",
+    "*.spec.js",
+)
+
+_ASSERT_LINE = re.compile(r"^\s*(assert\b|self\.assert\w*\(|expect\()")
+
+
+def is_test_file(path: str) -> bool:
+    return any(path_matches(path, p) for p in TEST_FILE_PATTERNS)
+
+
+def held_test_file_violations(path: str, old: Optional[str], new: str) -> list[str]:
+    """A violation when ``new`` changes or deletes an existing test file.
+
+    ``old`` is the base copy: None means the file is absent on the base
+    branch (a new file, allowed); "" means an existing empty file (held).
+    The count of assertion lines removed only enriches the message.
+    """
+    if old is None or old == new or not is_test_file(path):
+        return []
+    old_lines, new_lines = old.splitlines(), new.splitlines()
+    removed = added = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, old_lines, new_lines, autojunk=False
+    ).get_opcodes():
+        if tag in ("replace", "delete"):
+            removed += sum(bool(_ASSERT_LINE.match(x)) for x in old_lines[i1:i2])
+        if tag in ("replace", "insert"):
+            added += sum(bool(_ASSERT_LINE.match(x)) for x in new_lines[j1:j2])
+    msg = f"{_code(path)} is an existing test file; changes to tests need a human."
+    if removed > added:
+        msg += f" It removes {removed - added} assertion lines."
+    return [msg]
 
 
 def _code(text: str) -> str:

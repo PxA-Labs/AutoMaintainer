@@ -409,3 +409,92 @@ def test_pr_section_lists_violations_and_is_replaced_in_place():
     assert "- three" in second and "- one" not in second
     assert cl.upsert_pr_section(second, cl.render_pr_section(["three"])) == second
     assert cl.upsert_pr_section(None, first) == first
+
+
+# --- Test files are held for a human (#685) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "test_x.py",
+        "a/b/test_x.py",
+        "x_test.py",
+        "conftest.py",
+        "pkg/conftest.py",
+        "tests/x.py",
+        "tests/data/fixture.json",
+        "pkg/tests/x.py",
+        "__tests__/a.js",
+        "src/__tests__/a.js",
+        "web/a.test.ts",
+        "a.spec.js",
+    ],
+)
+def test_is_test_file(path):
+    assert cl.is_test_file(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "latest.py",
+        "attest_x.py",
+        "contest.py",
+        "testing/utils.py",
+        "src/testutils.py",
+        "a.test.py",
+        "app.py",
+    ],
+)
+def test_is_not_test_file(path):
+    assert not cl.is_test_file(path)
+
+
+def test_new_test_file_is_allowed():
+    assert cl.held_test_file_violations("tests/test_x.py", None, "assert 1") == []
+
+
+def test_existing_empty_test_file_is_held():
+    (found,) = cl.held_test_file_violations("tests/test_x.py", "", "assert 1")
+    assert "existing test file" in found
+
+
+def test_unchanged_or_non_test_file_has_no_violation():
+    assert cl.held_test_file_violations("tests/test_x.py", "a\n", "a\n") == []
+    assert cl.held_test_file_violations("app.py", "a\n", "b\n") == []
+
+
+def test_modified_test_file_is_held():
+    (found,) = cl.held_test_file_violations("tests/test_x.py", "x = 1\n", "x = 2\n")
+    assert "tests/test_x.py" in found
+    assert "existing test file" in found
+    assert "assertion" not in found
+
+
+def test_deleted_test_file_is_held():
+    (found,) = cl.held_test_file_violations(
+        "tests/test_x.py", "assert a\nassert b\n", ""
+    )
+    assert "It removes 2 assertion lines." in found
+
+
+@pytest.mark.parametrize(
+    "old, new, counted",
+    [
+        ("assert x\ny = 1\n", "y = 1\n", 1),
+        ("self.assertEqual(a, b)\n", "pass\n", 1),
+        ("  expect(a).toBe(1)\n", "", 1),
+        ("assert x\n", "assert y\n", None),  # replaced, not removed
+        ("assert x\n", "assert x\nassert y\n", None),  # added
+        ("assertion_text = 1\n", "pass\n", None),
+        ("x = expected(1)\n", "pass\n", None),
+        ("# assert in a comment\n", "pass\n", None),
+    ],
+)
+def test_assertion_removal_count(old, new, counted):
+    (found,) = cl.held_test_file_violations("tests/test_x.py", old, new)
+    if counted is None:
+        assert "assertion" not in found
+    else:
+        assert f"It removes {counted} assertion line" in found
