@@ -734,8 +734,8 @@ def _drive(client_factory, monkeypatch):
     def step(name, fn, *args):
         try:
             outcome = fn(*args)
-        except spend.SpendCapExceeded:
-            outcome = "refused"
+        except spend.SpendCapExceeded as e:
+            outcome = f"refused: {e}"  # the message names which scope refused
         records.append((name, outcome, spend.cap_hit(RUN), dict(client.store)))
         return outcome
 
@@ -752,6 +752,8 @@ def _drive(client_factory, monkeypatch):
     keys = step("exactly the cap", spend.reserve, RUN, ORG, 800)
     step("one more", spend.reserve, RUN, ORG, 1)
     step("settle over the cap", spend.settle, RUN, ORG, 800, 1300, keys)
+    monkeypatch.delenv(run_cap)  # only the org counter (2100 > 2000) can refuse now
+    step("org only refusal", spend.reserve, RUN, ORG, 1)
     return records, client.store
 
 
@@ -762,8 +764,11 @@ def test_eval_and_unit_fake_spend_redis_agree(monkeypatch):
     evaluated, eval_store = _drive(EvalFakeSpendRedis, monkeypatch)
     assert unit == evaluated
     by_name = {name: (outcome, hit) for name, outcome, hit, _ in unit}
-    assert by_name["exactly the cap"][0] != "refused"
-    assert by_name["one more"][0] == "refused"
+    assert "refused" not in str(by_name["exactly the cap"][0])
+    assert "per-run" in by_name["one more"][0]
     assert by_name["settle over the cap"][1] is True
+    assert "per-organization daily" in by_name["org only refusal"][0]
+    stores = {name: store for name, _, _, store in unit}
+    assert stores["org only refusal"] == stores["settle over the cap"]
     for store in (unit_store, eval_store):
         assert set(store) == {RUN_KEY, f"spend:org:{ORG}:{_today()}"}
