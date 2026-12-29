@@ -439,6 +439,8 @@ def test_pr_section_lists_violations_and_is_replaced_in_place():
         "pkg/x_test.go",
         "spec/models/user_spec.rb",
         "spec/spec_helper.rb",
+        "rails_helper.rb",
+        "a.test.cjs",
         "app/src/test/java/FooTest.java",
     ],
 )
