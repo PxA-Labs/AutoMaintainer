@@ -68,7 +68,7 @@ async def test_invalid_then_valid_reply_succeeds_after_one_retry(monkeypatch):
     added = prompts[1].removeprefix(prompts[0])
     assert "<untrusted-data" in added
     assert "validation error" in added
-    errs = [e for e in events if e.error_code == "INVALID_GENERATED_CODE"]
+    errs = [e for e in events if e.event_type == "ErrorEvent"]
     assert len(errs) == 1 and errs[0].fatal is False
     repo.update_file.assert_called_once()
 
