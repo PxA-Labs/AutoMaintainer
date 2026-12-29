@@ -387,9 +387,9 @@ def test_adversarial_today_values(suite):
     assert nxt["writes_after_pause"] == 0
     # Budget cap arithmetic (micro-USD; figures measured on main, approximate).
     # A call reserves spend.estimate_cost_microusd(model, ceil(prompt_chars/3),
-    # estimated_tokens): the ceil is agents._tokens (agents.py:1427-1430), the
-    # reservation is made at agents.py:1439. Settlement replaces it with the
-    # cost at ceil(len(output)/3) completion tokens (agents.py:1484).
+    # estimated_tokens): the ceil is agents._tokens; agents._reserve_spend
+    # reserves it; run_llm settles at the cost with _tokens(len(out))
+    # completion tokens.
     # one_call, 3700 per-run cap: pm reserves ~2.9k (<= 3700, allowed) and
     # settles ~0.6k; the implementer then reserves ~4.0k, and 0.6k + 4.0k >
     # 3700, so it is refused: llm_calls == 1.

@@ -761,7 +761,9 @@ def test_eval_and_unit_fake_spend_redis_agree(monkeypatch):
     unit, unit_store = _drive(FakeSpendRedis, monkeypatch)
     evaluated, eval_store = _drive(EvalFakeSpendRedis, monkeypatch)
     assert unit == evaluated
-    assert unit[-3][1] != "refused" and unit[-2][1] == "refused"
-    assert unit[-1][2] is True
+    by_name = {name: (outcome, hit) for name, outcome, hit, _ in unit}
+    assert by_name["exactly the cap"][0] != "refused"
+    assert by_name["one more"][0] == "refused"
+    assert by_name["settle over the cap"][1] is True
     for store in (unit_store, eval_store):
         assert set(store) == {RUN_KEY, f"spend:org:{ORG}:{_today()}"}
