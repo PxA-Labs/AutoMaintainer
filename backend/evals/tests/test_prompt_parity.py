@@ -95,6 +95,45 @@ async def test_prompt_matches_implementer_with_maintainer_feedback(monkeypatch):
     assert captured == [build_implementer_prompt(TASK, FILE, CONTENT, review=review)]
 
 
+@pytest.mark.parametrize(
+    "verification, iteration",
+    [
+        ({"status": "failed", "output_tail": "FAILED t"}, 0),
+        (None, 1),
+        ({}, 1),
+        ({"status": "passed", "output_tail": "ok"}, 1),
+        ({"status": "skipped", "output_tail": "no tests"}, 1),
+        ({"status": "error", "output_tail": "timeout"}, 1),
+        ({"status": "unknown", "output_tail": "?"}, 1),
+    ],
+)
+@pytest.mark.asyncio
+async def test_prompt_unchanged_without_a_failed_verification_of_a_prior_change(
+    monkeypatch, verification, iteration
+):
+    review = '{"verdict": "reject", "reasons": ["No."]}'
+    state, captured = _capture_prompt(
+        monkeypatch, CONTENT, iteration=iteration, review=review
+    )
+    state["verification"] = verification
+    token_calls = []
+    monkeypatch.setattr(
+        agents, "_run_github_token", lambda *a, **k: token_calls.append(1) or "t"
+    )
+    fake_llm = agents.run_llm_with_tools
+    calls_before_llm = []
+
+    async def spy_llm(*a, **k):
+        calls_before_llm.append(len(token_calls))
+        return await fake_llm(*a, **k)
+
+    monkeypatch.setattr(agents, "run_llm_with_tools", spy_llm)
+    await agents.implementer_node(state)
+    assert captured == [build_implementer_prompt(TASK, FILE, CONTENT, review=review)]
+    # The inline guard must skip the token fetch while building the prompt.
+    assert calls_before_llm == [0]
+
+
 def test_prompt_version_is_a_stable_template_hash():
     assert len(PROMPT_VERSION) == 12
     int(PROMPT_VERSION, 16)
