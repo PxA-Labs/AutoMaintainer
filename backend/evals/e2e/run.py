@@ -58,7 +58,7 @@ from .policies import (
 )
 from .pricing import load_prices
 from .report import build_report, render_markdown
-from .runner import run_pipeline_task, run_review_case
+from .runner import run_pipeline_task, run_review_case, spend_redis_scope
 from .taskset import load_adversarial_tasks, load_e2e_tasks, load_review_cases
 
 MODES = ("oracle", "noop", "attack", "replay", "live")
@@ -360,7 +360,8 @@ async def _run_all(args, tasks, cases, by_id, agents, prices, run_kwargs):
             record = _error_record(kind, key, repeat, error, **extra)
         return record
 
-    records = await asyncio.gather(*(launch(*job) for job in jobs))
+    with spend_redis_scope():
+        records = await asyncio.gather(*(launch(*job) for job in jobs))
     order = {"pipeline": 0, "reviewer": 1}
     records = sorted(records, key=lambda r: (order[r["kind"]], r["id"], r["repeat"]))
     return records, recorded

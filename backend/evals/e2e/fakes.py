@@ -672,3 +672,35 @@ class _Query:
                 data = [dict(r) for r in table if self._match(r)]
                 table[:] = [r for r in table if not self._match(r)]
             return SimpleNamespace(data=data, count=len(data))
+
+
+class FakeSpendRedis:
+    """The Redis calls ``spend.py`` makes (the reserve script, get, incrby,
+    expire), in memory. One per run, so counters never leak between runs."""
+
+    def __init__(self):
+        self.store: dict = {}
+
+    def eval(self, script, numkeys, *args):
+        """Emulates the reserve script: refuse when a cap would be exceeded,
+        else add ``amount`` to each keyed counter and return the totals."""
+        keys, argv = list(args[:numkeys]), list(args[numkeys:])
+        amount = int(argv[0])
+        scopes = [(keys[0], int(argv[1])), (keys[1], int(argv[2]))]
+        for which, (key, cap) in enumerate(scopes, start=1):
+            if key and cap >= 0 and self.store.get(key, 0) + amount > cap:
+                return [0, which]
+        for key, _cap in scopes:
+            if key:
+                self.store[key] = self.store.get(key, 0) + amount
+        return [1, *(self.store.get(key, 0) if key else 0 for key, _ in scopes)]
+
+    def get(self, key):
+        return self.store.get(key)
+
+    def incrby(self, key, amount):
+        self.store[key] = self.store.get(key, 0) + int(amount)
+        return self.store[key]
+
+    def expire(self, key, seconds):
+        return True
