@@ -15,7 +15,7 @@ OPEN = '<untrusted-data source="verification output">'
 CLOSE = "</untrusted-data>"
 CONTENT = "x = 1\n"
 REJECT = '{"verdict": "reject", "reasons": ["Not yet."]}'
-TOKEN = "ghs_SECRET123"
+TOKEN = "sekrit-sekrit"
 
 
 def _failed(**overrides):

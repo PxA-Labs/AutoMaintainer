@@ -6,3 +6,5 @@ d2027836127935593dccbe250601ca2611fff399:docs/EVALS.md:generic-api-key:502
 # The same two false positives in the squash commit of #531.
 d013c73e62f463693fd60dd999e9225cc2a94cc8:docs/EVALS.md:generic-api-key:509
 d013c73e62f463693fd60dd999e9225cc2a94cc8:backend/evals/e2e/tests/test_e2e_cli.py:generic-api-key:215
+# False positive (#688): a fake token in a redaction test, only in a commit on the PR branch (placeholder since changed).
+c561664055345840eaf68cad1f7336e40f2c3a49:backend/test_agent_self_correct.py:generic-api-key:18
