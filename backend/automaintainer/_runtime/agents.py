@@ -1779,13 +1779,12 @@ _NOT_IN_WORD = r"(?<![A-Za-z0-9_-])"
 _KNOWN_SECRETS = [
     re.compile(p)
     for p in (
-        r"gh[pousr]_[A-Za-z0-9]{36,255}",
-        r"github_pat_[A-Za-z0-9_]{22,255}",
+        r"gh[pousr]_[A-Za-z0-9]{36,}",
+        r"github_pat_[A-Za-z0-9_]{22,}",
         r"(?:AKIA|ASIA)[A-Z0-9]{16}",
         r"xox[abprs]-[A-Za-z0-9-]{10,}",
         r"AIza[0-9A-Za-z_-]{35}",
-        _NOT_IN_WORD + r"sk-ant-[A-Za-z0-9_-]{20,}",
-        _NOT_IN_WORD + r"sk-(?:proj-)?[A-Za-z0-9_-]{20,}",
+        _NOT_IN_WORD + r"sk-[A-Za-z0-9_-]{20,}",
         _NOT_IN_WORD + r"gsk_[A-Za-z0-9]{20,}",
         _NOT_IN_WORD + r"(?:sk|rk)_live_[0-9A-Za-z]{24,}",
     )

@@ -20,6 +20,8 @@ SECRETS = [
     "AI" + "za" + "g" * 35,
     "sk" + "_live_" + "h" * 30,
     "rk" + "_live_" + "i" * 30,
+    "gh" + "p_" + "a" * 300,
+    "github" + "_pat_" + "c" * 300,
 ]
 
 
@@ -28,6 +30,8 @@ def test_known_prefix_secrets_are_masked(secret):
     out = agents._redact_credentials(f"before {secret} after\n", None)
     assert secret not in out and "***" in out
     assert out.startswith("before ") and out.endswith(" after\n")
+    # no 8-character fragment of the secret may survive (long runs included)
+    assert not any(secret[i : i + 8] in out for i in range(len(secret) - 7))
 
 
 def test_pem_private_key_block_is_masked():
