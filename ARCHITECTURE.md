@@ -467,7 +467,7 @@ Before the Implementer aborts with `INVALID_GENERATED_CODE`, it re-asks up to
 retry is a normal LLM call that counts against the spend cap, so the worst
 case is three calls per Implementer node. A pause or cancel stops the retries,
 and a truncated reply (`finish_reason=length`) is not retried. Each retry is
-recorded as a non-fatal `ErrorEvent`.
+recorded as a non-fatal `ErrorEvent` with code `IMPLEMENTER_OUTPUT_RETRY`.
 
 Some steps report a problem without ending the run, as a non-fatal
 `ErrorEvent` (`fatal=False`). The ADK Reviewer emits

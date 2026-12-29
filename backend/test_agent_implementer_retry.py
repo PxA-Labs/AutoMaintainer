@@ -70,6 +70,7 @@ async def test_invalid_then_valid_reply_succeeds_after_one_retry(monkeypatch):
     assert "validation error" in added
     errs = [e for e in events if e.event_type == "ErrorEvent"]
     assert len(errs) == 1 and errs[0].fatal is False
+    assert errs[0].error_code == "IMPLEMENTER_OUTPUT_RETRY"
     repo.update_file.assert_called_once()
 
 

@@ -3122,7 +3122,11 @@ async def _generate_implementer_code(
                 raise PipelineAbortError(
                     "INVALID_GENERATED_CODE",
                     f"Implementer output for {path} was rejected"
-                    + (f" after {attempt} retries" if attempt else "")
+                    + (
+                        f" after {attempt} retr{'y' if attempt == 1 else 'ies'}"
+                        if attempt
+                        else ""
+                    )
                     + f": {e}",
                     AgentPhase.IMPLEMENTER,
                 ) from e
@@ -3141,7 +3145,7 @@ async def _generate_implementer_code(
                 ErrorEvent(
                     run_id=run_id,
                     phase=AgentPhase.IMPLEMENTER,
-                    error_code="INVALID_GENERATED_CODE",
+                    error_code="IMPLEMENTER_OUTPUT_RETRY",
                     message=f"Implementer output for {path} was rejected "
                     f"({err[:200]}); retrying ({attempt + 1} of "
                     f"{IMPLEMENTER_OUTPUT_RETRIES}).",
