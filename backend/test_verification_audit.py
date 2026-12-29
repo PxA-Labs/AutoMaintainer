@@ -480,3 +480,26 @@ async def test_output_is_redacted_before_it_is_stored_or_published(
     for text in (body, str(row), log.result.summary, log.result.output_tail):
         assert token not in text and "x:secret@" not in text
     assert "https://***@host" in log.result.output_tail
+
+
+async def test_known_prefix_secret_is_masked_before_it_is_stored_or_published(
+    monkeypatch, run_id, verify_env
+):
+    key = "AK" + "IA" + "Z" * 16
+    pat = "gh" + "p_" + "q" * 36
+    out = f"aws key {key}\nexport T={pat}\n"
+    verify_env(
+        VerificationResult(
+            "failed", f"failed with {pat}", output_tail=out, head_sha="b" * 40
+        )
+    )
+    client = FakeClient()
+    monkeypatch.setattr(agents, "supabase", client)
+    repo, _ = _gh_repo()
+
+    log = await agents._verify_and_report(repo, 7, "fix-branch", "calc.py")
+
+    body = repo.get_pull.return_value.edit.call_args.kwargs["body"]
+    ((_, row),) = client.inserted
+    for text in (body, str(row), log.result.summary, log.result.output_tail):
+        assert key not in text and pat not in text
