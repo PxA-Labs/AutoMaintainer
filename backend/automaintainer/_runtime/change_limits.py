@@ -337,6 +337,11 @@ def count_line_changes(old: str, new: str) -> tuple[int, int]:
     return added, removed
 
 
+# `**/test/**` is the Node/Go/Ruby-minitest layout and also covers Maven/Gradle
+# `src/test/**`; it holds fixtures under test/ too, which is deliberate (a hold
+# is a draft needs-human PR, not a refusal). `spec/**` is not listed because
+# spec/ often holds API specs; RSpec is caught by name, and the two helpers
+# play conftest's role.
 TEST_FILE_PATTERNS = (
     "test_*.py",
     "*_test.py",
@@ -347,6 +352,23 @@ TEST_FILE_PATTERNS = (
     "*.test.js",
     "*.spec.ts",
     "*.spec.js",
+    "*.test.tsx",
+    "*.test.jsx",
+    "*.test.mjs",
+    "*.test.cjs",
+    "*.test.mts",
+    "*.test.cts",
+    "*.spec.tsx",
+    "*.spec.jsx",
+    "*.spec.mjs",
+    "*.spec.cjs",
+    "*.spec.mts",
+    "*.spec.cts",
+    "**/test/**",
+    "*_test.go",
+    "*_spec.rb",
+    "spec_helper.rb",
+    "rails_helper.rb",
 )
 
 _ASSERT_LINE = re.compile(r"^\s*(assert\b|self\.assert\w*\(|expect\()")
