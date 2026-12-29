@@ -43,6 +43,15 @@ def test_pem_private_key_block_is_masked():
     assert out.startswith("head\n") and out.endswith("tail")
     open_ended = agents._redact_credentials(f"head\n{begin}\nAAAAbody3\n", None)
     assert "body3" not in open_ended and open_ended.startswith("head\n")
+    # a header on an assert line must not swallow the rest of the output
+    assert_line = (
+        '>       assert pem.startswith("'
+        + begin
+        + '")\nE       AssertionError: assert False\n'
+        + "tests/test_keys.py:12: AssertionError\n1 failed"
+    )
+    kept = agents._redact_credentials(assert_line, None)
+    assert "AssertionError: assert False" in kept and "1 failed" in kept
 
 
 def test_hashes_and_ordinary_words_are_not_masked():
