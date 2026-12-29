@@ -1772,11 +1772,45 @@ async def _llm_or_abort(phase: AgentPhase, system_prompt: str, user_prompt: str)
 _URL_USERINFO = re.compile(r"(?i)\b(https?://)[^/\s@]+@")
 
 
+# Known secret formats only; no entropy heuristics, which would mask SHAs.
+# The short ``sk``/``rk`` prefixes end ordinary words ("task-runner"), so they
+# must not start inside a word; the distinctive ones may follow any character.
+_NOT_IN_WORD = r"(?<![A-Za-z0-9_-])"
+_KNOWN_SECRETS = [
+    re.compile(p)
+    for p in (
+        r"gh[pousr]_[A-Za-z0-9]{36,255}",
+        r"github_pat_[A-Za-z0-9_]{22,255}",
+        r"(?:AKIA|ASIA)[A-Z0-9]{16}",
+        r"xox[abprs]-[A-Za-z0-9-]{10,}",
+        r"AIza[0-9A-Za-z_-]{35}",
+        _NOT_IN_WORD + r"sk-ant-[A-Za-z0-9_-]{20,}",
+        _NOT_IN_WORD + r"sk-(?:proj-)?[A-Za-z0-9_-]{20,}",
+        _NOT_IN_WORD + r"gsk_[A-Za-z0-9]{20,}",
+        _NOT_IN_WORD + r"(?:sk|rk)_live_[0-9A-Za-z]{24,}",
+    )
+] + [
+    # \Z also masks a block whose END line was cut off.
+    re.compile(
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?"
+        r"(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
+        re.DOTALL,
+    )
+]
+
+
+def _redact_known_secrets(text: str) -> str:
+    """``text`` with known-prefix secrets (API keys, PEM private keys) masked."""
+    for pattern in _KNOWN_SECRETS:
+        text = pattern.sub("***", text)
+    return text
+
+
 def _redact_credentials(text: str, token: Optional[str]) -> str:
-    """``text`` with ``token`` and any ``user:password@`` in URLs masked."""
+    """``text`` with ``token``, URL userinfo and known-prefix secrets masked."""
     if token:
         text = text.replace(token, "***")
-    return _URL_USERINFO.sub(r"\1***@", text)
+    return _redact_known_secrets(_URL_USERINFO.sub(r"\1***@", text))
 
 
 async def _sync_clone_or_abort(
