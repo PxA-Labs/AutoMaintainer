@@ -37,11 +37,13 @@ def test_known_prefix_secrets_are_masked(secret):
 def test_pem_private_key_block_is_masked():
     begin = "-----BEGIN " + "RSA PRIVATE KEY-----"
     end = "-----END " + "RSA PRIVATE KEY-----"
-    full = f"head\n{begin}\nAAAAbody1\nAAAAbody2\n{end}\ntail"
+    full = f"head\n{begin}\nAAAAbody1AAAAAAAAAAAA\nAAAAbody2AAAAAAAAAAAA\n{end}\ntail"
     out = agents._redact_credentials(full, None)
     assert "body1" not in out and "body2" not in out and "***" in out
     assert out.startswith("head\n") and out.endswith("tail")
-    open_ended = agents._redact_credentials(f"head\n{begin}\nAAAAbody3\n", None)
+    open_ended = agents._redact_credentials(
+        f"head\n{begin}\nAAAAbody3AAAAAAAAAAAA\n", None
+    )
     assert "body3" not in open_ended and open_ended.startswith("head\n")
     # a header on an assert line must not swallow the rest of the output
     assert_line = (
@@ -52,6 +54,26 @@ def test_pem_private_key_block_is_masked():
     )
     kept = agents._redact_credentials(assert_line, None)
     assert "AssertionError: assert False" in kept and "1 failed" in kept
+
+
+def test_unterminated_pem_keeps_failure_lines():
+    begin = "-----BEGIN " + "PRIVATE KEY-----"
+    for tail in ("FAILED tests/x.py::test_x", "Error: boom"):
+        text = f"{begin}\n{tail}\nok"
+        assert agents._redact_known_secrets(text) == f"***\n{tail}\nok"
+    assert agents._redact_known_secrets(f"{begin}\nabc\n\nFAILED x") == (
+        "***\nabc\n\nFAILED x"
+    )
+
+
+def test_repeated_unterminated_pem_begin_is_linear():
+    import time
+
+    begin = "-----BEGIN " + "PRIVATE KEY-----"
+    text = (begin + "\n") * 4600
+    start = time.perf_counter()
+    agents._redact_known_secrets(text)
+    assert time.perf_counter() - start < 0.1
 
 
 def test_hashes_and_ordinary_words_are_not_masked():

@@ -1789,13 +1789,13 @@ _KNOWN_SECRETS = [
         _NOT_IN_WORD + r"(?:sk|rk)_live_[0-9A-Za-z]{24,}",
     )
 ] + [
-    # A block whose END line was cut off is masked through its key lines only
-    # (base64 and RFC 1421 header lines), never to the end of the output.
+    # Key lines only (base64 of 16+ chars, RFC 1421 headers, blank lines), then
+    # an optional END line. No lazy ".*?END": that is quadratic on repeated
+    # BEGIN lines, and an unterminated block must not eat ordinary lines.
     re.compile(
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-        r"(?:.*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
-        r"|(?:\r?\n(?:[A-Za-z0-9+/=]+|[A-Za-z-]+:[^\n]*|))*)",
-        re.DOTALL,
+        r"(?:\r?\n(?:[A-Za-z0-9+/=]{16,}|(?:Proc-Type|DEK-Info):[^\n]*|(?=\r?\n)))*"
+        r"(?:(?:\r?\n[A-Za-z0-9+/=]*)?\r?\n-----END [A-Z0-9 ]*PRIVATE KEY-----)?"
     )
 ]
 
