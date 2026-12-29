@@ -374,6 +374,10 @@ class GeneratedCodeError(ValueError):
     """Implementer output is unusable (refusal, truncation, malformed fences)."""
 
 
+class GeneratedCodeRefused(GeneratedCodeError):
+    """The model refused: asking again only spends more and pushes against it."""
+
+
 # A Markdown fence line: ``` or ~~~ optionally followed by a language tag.
 _FENCE_LINE_RE = re.compile(
     r"^[ \t]*(?P<marker>```|~~~)[ \t]*(?P<lang>[\w+#.-]*)[ \t]*$"
@@ -596,7 +600,7 @@ def normalize_generated_code(
     if text.startswith("[ERROR]"):
         raise RuntimeError(text)
     if _REFUSAL_RE.match(text):
-        raise GeneratedCodeError("Implementer refused the task.")
+        raise GeneratedCodeRefused("Implementer refused the task.")
 
     ext = path.rsplit(".", 1)[-1].lower() if path and "." in path else ""
     lines = text.splitlines()
@@ -668,7 +672,7 @@ def normalize_generated_code(
         raise ValueError("Implementer returned empty code.")
     if _REFUSAL_RE.match(code):
         # e.g. "```\nI cannot do this.\n```": the refusal is inside the fence.
-        raise GeneratedCodeError("Implementer refused the task.")
+        raise GeneratedCodeRefused("Implementer refused the task.")
     if re.search(r"^\s*</?untrusted-data\b", code, re.IGNORECASE | re.MULTILINE):
         # The model echoed the prompt's data wrapper instead of the file.
         raise GeneratedCodeError("Implementer output contains prompt data markers.")
@@ -3117,8 +3121,13 @@ async def _generate_implementer_code(
             return code
         except (ValueError, RuntimeError) as e:
             # A truncated file is too big for the output limit: the same
-            # prompt truncates again, so a retry only spends more.
-            if attempt == IMPLEMENTER_OUTPUT_RETRIES or finish_reason == "length":
+            # prompt truncates again, so a retry only spends more. A refusal
+            # is not retried either.
+            if (
+                attempt == IMPLEMENTER_OUTPUT_RETRIES
+                or finish_reason == "length"
+                or isinstance(e, GeneratedCodeRefused)
+            ):
                 raise PipelineAbortError(
                     "INVALID_GENERATED_CODE",
                     f"Implementer output for {path} was rejected"
@@ -3287,7 +3296,9 @@ async def implementer_node(state: AgentState):
     )
     if iteration > 0 and (state.get("verification") or {}).get("status") == "failed":
         section = _implementer_verification_section(
-            state["verification"], await asyncio.to_thread(_run_github_token)
+            state["verification"],
+            await asyncio.to_thread(_run_github_token),
+            path=path,
         )
         if section:
             user_prompt += "\n\n" + section
@@ -3764,7 +3775,7 @@ def _verification_review_section(verification: Optional[dict]) -> str:
 
 
 def _implementer_verification_section(
-    verification: Optional[dict], token: Optional[str]
+    verification: Optional[dict], token: Optional[str], path: str = ""
 ) -> str:
     """The previous iteration's failing test output for the Implementer prompt.
 
@@ -3772,6 +3783,7 @@ def _implementer_verification_section(
     before cutting the tail so a token at the boundary cannot leak. The command
     is left out: it is attacker-influenced and the Implementer does not need it.
     """
+    from . import change_limits
     from . import verification as verification_module
 
     if not isinstance(verification, dict) or verification.get("status") != "failed":
@@ -3789,7 +3801,13 @@ def _implementer_verification_section(
     )
     return (
         header
-        + ". Fix the code so these tests pass; do not edit or weaken the tests.\n"
+        + (
+            # The target is itself a test: "do not edit the tests" would
+            # contradict the task (an edit to it is held anyway, #693).
+            ". Fix your change so these tests pass.\n"
+            if change_limits.is_test_file(path)
+            else ". Fix the code so these tests pass; do not edit or weaken the tests.\n"
+        )
         + untrusted_block("verification output", body)
     )
 
