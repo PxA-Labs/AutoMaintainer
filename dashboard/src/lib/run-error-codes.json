@@ -27,6 +27,10 @@
     "label": "Code index unavailable",
     "help": "Indexing the repository failed. The run continues without the index, so the agents see less of the codebase."
   },
+  "IMPLEMENTER_OUTPUT_RETRY": {
+    "label": "Implementer output retried",
+    "help": "The implementer's output failed validation, so the model was asked again with the error. The run continues."
+  },
   "INVALID_GENERATED_CODE": {
     "label": "Generated code rejected",
     "help": "The implementer's output failed validation (for example it did not parse or dropped most of the file), so nothing was committed."
@@ -67,6 +71,10 @@
     "label": "Rate limit reached",
     "help": "The language model's rate limit was reached. Wait a minute before starting another run."
   },
+  "SPEND_CAP_REACHED": {
+    "label": "Spend cap reached",
+    "help": "The run stopped because its next model call would exceed the configured spend cap. Raise the cap or start a smaller run."
+  },
   "REPO_CLONE_FAILED": {
     "label": "Repository clone failed",
     "help": "The worker could not clone the repository, so the run had no working copy. Check that the GitHub App can read the repository and the worker can reach GitHub, then start the run again."
@@ -74,6 +82,10 @@
   "REPO_SYNC_FAILED": {
     "label": "Repository update failed",
     "help": "Not a run failure: updating the existing local clone failed, so the run continued on the cached copy, which may be behind the latest commits."
+  },
+  "RUN_PAUSED": {
+    "label": "Run paused",
+    "help": "The run was stopped because runs are paused for this repository or organization. Resume it, then start again."
   },
   "RUN_CANCELLED": {
     "label": "Run cancelled",

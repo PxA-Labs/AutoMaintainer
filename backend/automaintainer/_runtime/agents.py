@@ -975,6 +975,12 @@ DECISION_RETRY_MESSAGE = (
     "Your previous reply could not be used: {error}. Reply again with ONLY the "
     "JSON object described in the instructions, with no other text."
 )
+IMPLEMENTER_OUTPUT_RETRIES = 2
+IMPLEMENTER_RETRY_MESSAGE = (
+    "Your previous reply could not be used. The error is below.\n"
+    "{error}\nReply again with ONLY the complete file contents, without "
+    "Markdown fences."
+)
 # The legacy first-line ``VERDICT: APPROVE|REJECT`` format is not accepted
 # (#403): such a reply gets the corrective retry and then fails closed like any
 # other non-JSON reply. A header like that in a live reply may be one that
@@ -3078,6 +3084,79 @@ def _change_limits_log(pr_number, violations: list[str]) -> dict:
     }
 
 
+async def _generate_implementer_code(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    path: str,
+    idea: str,
+    original_content: str,
+    target_file_exists: bool,
+) -> str:
+    """Ask for the file and validate it, retrying up to
+    IMPLEMENTER_OUTPUT_RETRIES times with the latest validation error. Every
+    retry is a normal LLM call, so the spend cap applies; a pause or cancel
+    stops before it."""
+    prompt = user_prompt
+    for attempt in range(IMPLEMENTER_OUTPUT_RETRIES + 1):
+        raw_code = await _llm_or_abort(AgentPhase.IMPLEMENTER, system_prompt, prompt)
+        finish_reason = getattr(raw_code, "finish_reason", None)
+        try:
+            code = normalize_generated_code(
+                raw_code, path=path, finish_reason=finish_reason
+            )
+            # Off the event loop: CPU-bound checks over up to
+            # IMPLEMENTER_MAX_FILE_CHARS of model output and untrusted repo code.
+            await asyncio.to_thread(
+                validate_generated_code,
+                code,
+                path,
+                original=original_content if target_file_exists else None,
+                directive=idea,
+            )
+            return code
+        except (ValueError, RuntimeError) as e:
+            # A truncated file is too big for the output limit: the same
+            # prompt truncates again, so a retry only spends more.
+            if attempt == IMPLEMENTER_OUTPUT_RETRIES or finish_reason == "length":
+                raise PipelineAbortError(
+                    "INVALID_GENERATED_CODE",
+                    f"Implementer output for {path} was rejected"
+                    + (
+                        f" after {attempt} retr{'y' if attempt == 1 else 'ies'}"
+                        if attempt
+                        else ""
+                    )
+                    + f": {e}",
+                    AgentPhase.IMPLEMENTER,
+                ) from e
+            err = str(e)
+        should_stop = _run_should_stop.get()
+        if should_stop is not None and should_stop():
+            raise RunCancelled()
+        reason = await asyncio.to_thread(pause.check_run_write)
+        if reason:
+            raise PipelineAbortError(
+                "RUN_PAUSED", f"Run paused: {reason}.", AgentPhase.IMPLEMENTER
+            )
+        run_id = current_run_id.get(None)
+        if run_id:
+            await emit_event(
+                ErrorEvent(
+                    run_id=run_id,
+                    phase=AgentPhase.IMPLEMENTER,
+                    error_code="IMPLEMENTER_OUTPUT_RETRY",
+                    message=f"Implementer output for {path} was rejected "
+                    f"({err[:200]}); retrying ({attempt + 1} of "
+                    f"{IMPLEMENTER_OUTPUT_RETRIES}).",
+                    fatal=False,
+                )
+            )
+        prompt = f"{user_prompt}\n\n" + IMPLEMENTER_RETRY_MESSAGE.format(
+            error=untrusted_block("validation error", err, max_chars=500)
+        )
+
+
 async def implementer_node(state: AgentState):
     new_logs = []
     idea = state["idea"]
@@ -3217,28 +3296,14 @@ async def implementer_node(state: AgentState):
     if guidance:
         user_prompt += "\n\n" + guidance
 
-    raw_code = await _llm_or_abort(AgentPhase.IMPLEMENTER, system_prompt, user_prompt)
-    try:
-        code = normalize_generated_code(
-            raw_code,
-            path=path,
-            finish_reason=getattr(raw_code, "finish_reason", None),
-        )
-        # Off the event loop: CPU-bound checks over up to
-        # IMPLEMENTER_MAX_FILE_CHARS of model output and untrusted repo code.
-        await asyncio.to_thread(
-            validate_generated_code,
-            code,
-            path,
-            original=original_content if target_file_exists else None,
-            directive=idea,
-        )
-    except (ValueError, RuntimeError) as e:
-        raise PipelineAbortError(
-            "INVALID_GENERATED_CODE",
-            f"Implementer output for {path} was rejected: {e}",
-            AgentPhase.IMPLEMENTER,
-        ) from e
+    code = await _generate_implementer_code(
+        system_prompt,
+        user_prompt,
+        path=path,
+        idea=idea,
+        original_content=original_content,
+        target_file_exists=target_file_exists,
+    )
     new_logs.append({"type": "ui_update", "agentStatus": {"Implementer": "active"}})
     new_logs.append(
         {

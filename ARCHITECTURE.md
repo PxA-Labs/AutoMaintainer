@@ -462,6 +462,13 @@ with a clear reason, for example `NO_TARGET_FILE`, `TARGET_FILE_TOO_LARGE`,
 `ErrorEvent` and a `failed` run. Any other exception ends the run as `failed`
 with `RUN_FAILED`.
 
+Before the Implementer aborts with `INVALID_GENERATED_CODE`, it re-asks up to
+`IMPLEMENTER_OUTPUT_RETRIES` (2) times with the latest validation error. Each
+retry is a normal LLM call that counts against the spend cap, so the worst
+case is three calls per Implementer node. A pause or cancel stops the retries,
+and a truncated reply (`finish_reason=length`) is not retried. Each retry is
+recorded as a non-fatal `ErrorEvent` with code `IMPLEMENTER_OUTPUT_RETRY`.
+
 Some steps report a problem without ending the run, as a non-fatal
 `ErrorEvent` (`fatal=False`). The ADK Reviewer emits
 `SPECIALIST_REVIEW_FAILED` for every fail-closed rejection (a budget, the
