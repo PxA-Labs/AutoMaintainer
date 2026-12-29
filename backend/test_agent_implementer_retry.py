@@ -153,3 +153,14 @@ async def test_valid_first_reply_makes_one_call_with_unchanged_prompt(monkeypatc
     assert len(prompts) == 1
     assert "could not be used" not in prompts[0]
     assert not [e for e in events if e.event_type == "ErrorEvent"]
+
+
+@pytest.mark.asyncio
+async def test_refusal_is_not_retried(monkeypatch):
+    # Asking again with "reply with ONLY the file" pushes against a refusal.
+    repo, prompts = _setup(monkeypatch, ["I can't help with that.", GOOD])
+    with pytest.raises(agents.PipelineAbortError) as exc:
+        await _run()
+    assert exc.value.error_code == "INVALID_GENERATED_CODE"
+    assert len(prompts) == 1
+    _assert_no_writes(repo)

@@ -159,3 +159,13 @@ async def test_graph_feeds_iteration_0_failure_on(world, monkeypatch):  # noqa: 
     assert len(prompts) == 2
     assert OPEN not in prompts[0]
     assert "FAILED first_run_line" in prompts[1]
+
+
+def test_test_target_does_not_get_the_do_not_edit_tests_line():
+    failed = {"status": "failed", "summary": "1 failed", "output_tail": "FAILED"}
+    plain = agents._implementer_verification_section(failed, None, path="app.py")
+    assert "do not edit or weaken the tests" in plain
+    on_test = agents._implementer_verification_section(
+        failed, None, path="tests/test_app.py"
+    )
+    assert "do not edit" not in on_test and "Fix your change" in on_test
