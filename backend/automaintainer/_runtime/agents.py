@@ -1788,23 +1788,50 @@ _KNOWN_SECRETS = [
         _NOT_IN_WORD + r"gsk_[A-Za-z0-9]{20,}",
         _NOT_IN_WORD + r"(?:sk|rk)_live_[0-9A-Za-z]{24,}",
     )
-] + [
-    # Key lines only (base64 of 16+ chars, RFC 1421 headers, blank lines), then
-    # an optional END line. No lazy ".*?END": that is quadratic on repeated
-    # BEGIN lines, and an unterminated block must not eat ordinary lines.
-    re.compile(
-        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-        r"(?:\r?\n(?:[A-Za-z0-9+/=]{16,}|(?:Proc-Type|DEK-Info):[^\n]*|(?=\r?\n)))*"
-        r"(?:(?:\r?\n[A-Za-z0-9+/=]*)?\r?\n-----END [A-Z0-9 ]*PRIVATE KEY-----)?"
-    )
 ]
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+# A key line inside a block, after the short prefix a test runner may add
+# ("E   ", ">", "#"): base64 of any length, an RFC 1421 header, or blank.
+_PEM_KEY_LINE = re.compile(
+    r"(?:[A-Za-z]{1,2}[ \t]+)?[ \t>|#*:+-]*"
+    r"(?:[A-Za-z0-9+/=]+|(?:Proc-Type|DEK-Info):.*)?[ \t\r]*"
+)
+
+
+def _redact_pem(text: str) -> str:
+    """Mask PEM private keys line by line (linear).
+
+    The BEGIN line keeps what precedes the marker; the rest of it (a whole key
+    with escaped newlines, as in JSON) is masked up to END. The key lines and
+    END line that follow are dropped. An unterminated block stops at the first
+    line that is not key-like, so ``FAILED ...`` and ``Error: ...`` survive.
+    """
+    if "PRIVATE KEY-----" not in text:
+        return text
+    out, in_key = [], False
+    for line in text.split("\n"):
+        begin = _PEM_BEGIN.search(line)
+        if begin:
+            end = _PEM_END.search(line, begin.end())
+            out.append(
+                line[: begin.start()] + "***" + (line[end.end() :] if end else "")
+            )
+            # Key lines follow only when nothing (an escaped key) trails BEGIN.
+            in_key = end is None and not line[begin.end() :].strip()
+        elif in_key and _PEM_END.search(line):
+            in_key = False
+        elif not (in_key and _PEM_KEY_LINE.fullmatch(line)):
+            in_key = False
+            out.append(line)
+    return "\n".join(out)
 
 
 def _redact_known_secrets(text: str) -> str:
     """``text`` with known-prefix secrets (API keys, PEM private keys) masked."""
     for pattern in _KNOWN_SECRETS:
         text = pattern.sub("***", text)
-    return text
+    return _redact_pem(text)
 
 
 def _redact_credentials(text: str, token: Optional[str]) -> str:
@@ -3768,8 +3795,8 @@ MAINTAINER_VERIFICATION_INSTRUCTIONS = (
 _VERIFICATION_STATUSES = ("passed", "failed", "error", "skipped")
 
 
-def _output_tail(verification: dict) -> tuple[str, bool]:
-    """The output tail for a prompt and whether it was cut (last lines only).
+def _output_tail(verification: dict) -> tuple[str, str]:
+    """The output tail for a prompt and its label, which says when it was cut.
 
     The output was already redacted by _verify_and_report.
     """
@@ -3777,7 +3804,8 @@ def _output_tail(verification: dict) -> tuple[str, bool]:
 
     output = str(verification.get("output_tail") or "")
     tail = output[-verification_module.PR_OUTPUT_TAIL_CHARS :]
-    return tail, bool(verification.get("truncated")) or len(output) > len(tail)
+    cut = bool(verification.get("truncated")) or len(output) > len(tail)
+    return tail, "Output (last lines only):" if cut else "Output:"
 
 
 def _verification_review_section(verification: Optional[dict]) -> str:
@@ -3799,12 +3827,12 @@ def _verification_review_section(verification: Optional[dict]) -> str:
     header = f"Verification of this iteration: status={status}" + (
         f", exit code {exit_code}" if isinstance(exit_code, int) else ""
     )
-    tail, cut = _output_tail(verification)
+    tail, label = _output_tail(verification)
     command = verification.get("command") or []
     details = [
         f"Summary: {verification.get('summary') or ''}",
         "Command: " + (" ".join(map(str, command)) if command else "(none)"),
-        "Output" + (" (last lines only)" if cut else "") + ":",
+        label,
         tail.rstrip() or "(no output)",
     ]
     return header + "\n" + untrusted_block("verification output", "\n".join(details))
@@ -3824,14 +3852,12 @@ def _implementer_verification_section(
     if not isinstance(verification, dict) or verification.get("status") != "failed":
         return ""
     summary = str(verification.get("summary") or "")
-    tail, cut = _output_tail(verification)
+    tail, label = _output_tail(verification)
     exit_code = verification.get("exit_code")
     header = "Verification of your previous change: status=failed" + (
         f", exit code {exit_code}" if isinstance(exit_code, int) else ""
     )
-    body = f"Summary: {summary}\nOutput{' (last lines only)' if cut else ''}:\n" + (
-        tail.rstrip() or "(no output)"
-    )
+    body = f"Summary: {summary}\n{label}\n" + (tail.rstrip() or "(no output)")
     return (
         header
         + (

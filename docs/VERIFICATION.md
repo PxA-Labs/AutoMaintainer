@@ -352,10 +352,9 @@ agent just wrote from an untrusted issue. Treat it as hostile.
   AWS key ids, `sk-`/`sk-ant-`/`gsk_` keys, Slack `xox`, Google `AIza`,
   Stripe `sk_live_`/`rk_live_`, PEM private key blocks) once, before the
   output is stored, published or prompted. There is no entropy detection, so
-  a secret in any other format passes through. An unterminated PEM block
-  (output that ends inside a key) is masked through its key lines only
-  (base64 lines of 16+ characters, `Proc-Type:`/`DEK-Info:` headers); other
-  lines such as `FAILED ...` or `Error: ...` are kept.
+  a secret in any other format passes through. A PEM block without an END
+  line is masked up to the first line that does not look like key data, so
+  `FAILED ...` and `Error: ...` lines are kept.
   `sk-`, `gsk_` and `sk_live_`/`rk_live_` keys glued directly to a preceding
   letter, digit, `_` or `-` (for example `MY_KEY_sk-...`) are not recognised,
   so that words like `task-runner` are never masked. A secret whose prefix the

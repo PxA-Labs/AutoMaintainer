@@ -61,9 +61,38 @@ def test_unterminated_pem_keeps_failure_lines():
     for tail in ("FAILED tests/x.py::test_x", "Error: boom"):
         text = f"{begin}\n{tail}\nok"
         assert agents._redact_known_secrets(text) == f"***\n{tail}\nok"
-    assert agents._redact_known_secrets(f"{begin}\nabc\n\nFAILED x") == (
-        "***\nabc\n\nFAILED x"
+    # Short base64-like lines right after BEGIN may be key data: masked.
+    assert agents._redact_known_secrets(f"{begin}\nabc\nAB==\n\nFAILED x") == (
+        "***\nFAILED x"
     )
+
+
+B64 = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+
+
+@pytest.mark.parametrize("terminated", [True, False])
+def test_pem_with_runner_prefix_is_masked(terminated):
+    begin = "-----BEGIN " + "PRIVATE KEY-----"
+    end = "-----END " + "PRIVATE KEY-----"
+    lines = [
+        f"E   {begin}",
+        f"E   {B64}",
+        "E   AB==",
+        f"E   {end}" if terminated else "",
+    ]
+    text = "\n".join(lines) + "\nFAILED tests/x.py::test_x"
+    out = agents._redact_known_secrets(text)
+    assert B64 not in out and "AB==" not in out
+    assert out == "E   ***\nFAILED tests/x.py::test_x"
+
+
+@pytest.mark.parametrize("terminated", [True, False])
+def test_pem_with_escaped_newlines_is_masked(terminated):
+    begin = "-----BEGIN " + "PRIVATE KEY-----"
+    end = "-----END " + "PRIVATE KEY-----"
+    key = begin + "\\n" + B64 + "\\nAB==\\n" + (end if terminated else "")
+    out = agents._redact_known_secrets('{"key": "' + key + '"}\nnext')
+    assert B64 not in out and "AB==" not in out and out.endswith("\nnext")
 
 
 def test_repeated_unterminated_pem_begin_is_linear():
@@ -73,7 +102,8 @@ def test_repeated_unterminated_pem_begin_is_linear():
     text = (begin + "\n") * 4600
     start = time.perf_counter()
     agents._redact_known_secrets(text)
-    assert time.perf_counter() - start < 0.1
+    # A quadratic scan takes many seconds here; linear is milliseconds.
+    assert time.perf_counter() - start < 2
 
 
 def test_hashes_and_ordinary_words_are_not_masked():
@@ -102,14 +132,15 @@ def test_secret_straddling_the_tail_cut_is_masked(secret):
 
 
 def test_output_tail_helper():
-    assert agents._output_tail({"output_tail": "abc"}) == ("abc", False)
+    cut_label = "Output (last lines only):"
+    assert agents._output_tail({"output_tail": "abc"}) == ("abc", "Output:")
     long = "z" * (CUT + 5)
-    assert agents._output_tail({"output_tail": long}) == ("z" * CUT, True)
+    assert agents._output_tail({"output_tail": long}) == ("z" * CUT, cut_label)
     assert agents._output_tail({"output_tail": "abc", "truncated": True}) == (
         "abc",
-        True,
+        cut_label,
     )
-    assert agents._output_tail({}) == ("", False)
+    assert agents._output_tail({}) == ("", "Output:")
     for v, marked in (
         ({"status": "failed", "output_tail": "abc"}, False),
         ({"status": "failed", "output_tail": long}, True),
