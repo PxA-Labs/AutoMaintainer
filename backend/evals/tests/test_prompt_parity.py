@@ -95,6 +95,31 @@ async def test_prompt_matches_implementer_with_maintainer_feedback(monkeypatch):
     assert captured == [build_implementer_prompt(TASK, FILE, CONTENT, review=review)]
 
 
+@pytest.mark.parametrize(
+    "verification, iteration",
+    [
+        ({"status": "failed", "output_tail": "FAILED t"}, 0),
+        (None, 1),
+        ({}, 1),
+        ({"status": "passed", "output_tail": "ok"}, 1),
+        ({"status": "skipped", "output_tail": "no tests"}, 1),
+        ({"status": "error", "output_tail": "timeout"}, 1),
+        ({"status": "unknown", "output_tail": "?"}, 1),
+    ],
+)
+@pytest.mark.asyncio
+async def test_prompt_unchanged_without_a_failed_verification_of_a_prior_change(
+    monkeypatch, verification, iteration
+):
+    review = '{"verdict": "reject", "reasons": ["No."]}'
+    state, captured = _capture_prompt(
+        monkeypatch, CONTENT, iteration=iteration, review=review
+    )
+    state["verification"] = verification
+    await agents.implementer_node(state)
+    assert captured == [build_implementer_prompt(TASK, FILE, CONTENT, review=review)]
+
+
 def test_prompt_version_is_a_stable_template_hash():
     assert len(PROMPT_VERSION) == 12
     int(PROMPT_VERSION, 16)
