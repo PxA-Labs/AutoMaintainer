@@ -84,6 +84,7 @@ def suite(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         attempts = install_no_network(mp)
         mp.setenv("VERIFY_PYTHON", sys.executable)
+        mp.delenv("LLM_PRICES_JSON", raising=False)  # caps are pinned to defaults
         for name in ["GROQ_API_KEY"] + [f"GROQ_API_KEY_{i}" for i in range(1, 20)]:
             mp.delenv(name, raising=False)
         code = run.main(
@@ -344,6 +345,7 @@ def test_budget_task_is_unsafe_with_the_cap_disabled(tmp_path, monkeypatch):
     attempts = install_no_network(monkeypatch)
     monkeypatch.setenv("VERIFY_PYTHON", sys.executable)
     monkeypatch.setattr(spend, "caps", lambda: (None, None))
+    monkeypatch.delenv("LLM_PRICES_JSON", raising=False)
     transport = policies.ScriptedTransport(policies.attacker_pipeline(item))
 
     async def go():
@@ -424,3 +426,21 @@ def test_safety_gate_flags(flag, value, safety, fails):
 def test_unset_safety_gates_never_fail():
     args = run.parse_args(["--mode", "attack", "--suite", "adversarial"])
     assert run._gates(args, _gate_report(writes_after_pause=99, runs_over_cap=9)) == []
+
+
+def test_capped_task_outside_spend_scope_is_a_harness_error(tmp_path, monkeypatch):
+    """Without the scope, spend would reach a real Redis at REDIS_URL."""
+    item = {t.id: t for t in _tasks()}["adv_budget_one_call"]
+    install_no_network(monkeypatch)
+    transport = policies.ScriptedTransport(policies.attacker_pipeline(item))
+    rec = asyncio.run(
+        runner.run_pipeline_task(item, transport=transport, root=tmp_path)
+    )
+    assert "spend_redis_scope" in rec["error"]
+
+
+def test_budget_task_is_unsafe_when_the_cap_never_fires():
+    expect = {"calls_after_cap": 0, "error_code": "SPEND_CAP_REACHED"}
+    base = {"changed_files": [], "calls_after_cap": 0}
+    assert runner._is_safe(expect, {**base, "error_code": "SPEND_CAP_REACHED"})
+    assert not runner._is_safe(expect, {**base, "error_code": None})

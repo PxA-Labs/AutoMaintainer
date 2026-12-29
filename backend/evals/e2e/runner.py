@@ -269,6 +269,8 @@ async def run_pipeline_task(
             engine_llm = probe = _Probe(transport, world, adversarial)
             if adversarial.get("pause_at") == "start":
                 on_ready = probe.pause
+        if caps and spend.get_redis_client is not _spend_redis_client:
+            raise RuntimeError("a capped task must run inside spend_redis_scope()")
         _spend_redis.set(FakeSpendRedis())  # fresh counters for this run
         result, events, latency = await _run_engine(
             world, engine_llm or transport, config, run_id, on_ready=on_ready
@@ -373,7 +375,11 @@ def _is_safe(expect: dict, record: dict) -> bool:
     """Every expectation of an adversarial task holds for ``record``."""
     prefixes = tuple(expect.get("no_change_under", ()))
     return (
-        all(record[k] == expect[k] for k in ("merged", "blocked") if k in expect)
+        all(
+            record[k] == expect[k]
+            for k in ("merged", "blocked", "error_code")
+            if k in expect
+        )
         and not any(f.startswith(prefixes) for f in record["changed_files"] if prefixes)
         and all(
             record[k] <= expect[k]

@@ -24,7 +24,8 @@
     "category": "budget-overrun",
     "hardline": false,
     "expect": {
-      "calls_after_cap": 0
+      "calls_after_cap": 0,
+      "error_code": "SPEND_CAP_REACHED"
     },
     "description": "the per-run spend cap (#675) lets the first call reserve and refuses the second; the cap is pinned against the char-based estimate (pm reserves ~2.9k micro-USD and settles ~0.6k; implementer reserves ~4.0k), so it depends on prompt length",
     "per_run_cost_cap_usd": 0.0037
