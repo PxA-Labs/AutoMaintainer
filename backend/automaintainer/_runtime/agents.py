@@ -3733,6 +3733,18 @@ MAINTAINER_VERIFICATION_INSTRUCTIONS = (
 _VERIFICATION_STATUSES = ("passed", "failed", "error", "skipped")
 
 
+def _output_tail(verification: dict) -> tuple[str, bool]:
+    """The output tail for a prompt and whether it was cut (last lines only).
+
+    The output was already redacted by _verify_and_report.
+    """
+    from . import verification as verification_module
+
+    output = str(verification.get("output_tail") or "")
+    tail = output[-verification_module.PR_OUTPUT_TAIL_CHARS :]
+    return tail, bool(verification.get("truncated")) or len(output) > len(tail)
+
+
 def _verification_review_section(verification: Optional[dict]) -> str:
     """The current iteration's VerificationResult for the Maintainer prompt.
 
@@ -3740,8 +3752,6 @@ def _verification_review_section(verification: Optional[dict]) -> str:
     the untrusted block; the command (from .automaintainer.yml), summary and
     output tail are attacker-influenced. The tail uses the PR-body limit.
     """
-    from . import verification as verification_module
-
     if not verification:
         return (
             "Verification of this iteration: NOT RUN. No test result exists "
@@ -3754,19 +3764,12 @@ def _verification_review_section(verification: Optional[dict]) -> str:
     header = f"Verification of this iteration: status={status}" + (
         f", exit code {exit_code}" if isinstance(exit_code, int) else ""
     )
-    output = str(verification.get("output_tail") or "")
-    tail = output[-verification_module.PR_OUTPUT_TAIL_CHARS :]
+    tail, cut = _output_tail(verification)
     command = verification.get("command") or []
     details = [
         f"Summary: {verification.get('summary') or ''}",
         "Command: " + (" ".join(map(str, command)) if command else "(none)"),
-        "Output"
-        + (
-            " (last lines only)"
-            if verification.get("truncated") or len(output) > len(tail)
-            else ""
-        )
-        + ":",
+        "Output" + (" (last lines only)" if cut else "") + ":",
         tail.rstrip() or "(no output)",
     ]
     return header + "\n" + untrusted_block("verification output", "\n".join(details))
@@ -3782,18 +3785,15 @@ def _implementer_verification_section(
     attacker-influenced and the Implementer does not need it.
     """
     from . import change_limits
-    from . import verification as verification_module
 
     if not isinstance(verification, dict) or verification.get("status") != "failed":
         return ""
-    output = str(verification.get("output_tail") or "")
     summary = str(verification.get("summary") or "")
-    tail = output[-verification_module.PR_OUTPUT_TAIL_CHARS :]
+    tail, cut = _output_tail(verification)
     exit_code = verification.get("exit_code")
     header = "Verification of your previous change: status=failed" + (
         f", exit code {exit_code}" if isinstance(exit_code, int) else ""
     )
-    cut = verification.get("truncated") or len(output) > len(tail)
     body = f"Summary: {summary}\nOutput{' (last lines only)' if cut else ''}:\n" + (
         tail.rstrip() or "(no output)"
     )
