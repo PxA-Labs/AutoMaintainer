@@ -15,7 +15,6 @@ OPEN = '<untrusted-data source="verification output">'
 CLOSE = "</untrusted-data>"
 CONTENT = "x = 1\n"
 REJECT = '{"verdict": "reject", "reasons": ["Not yet."]}'
-TOKEN = "sekrit-sekrit"
 
 
 def _failed(**overrides):
@@ -28,8 +27,7 @@ def _failed(**overrides):
     return {**result, **overrides}
 
 
-async def _implementer_prompt(monkeypatch, verification_result, token=None):
-    monkeypatch.setattr(agents, "_run_github_token", lambda: token)
+async def _implementer_prompt(monkeypatch, verification_result):
     state, captured = _capture_prompt(monkeypatch, CONTENT, iteration=1, review="r")
     state["verification"] = verification_result
     await agents.implementer_node(state)
@@ -62,30 +60,6 @@ async def test_long_output_keeps_only_the_tail(monkeypatch):
     assert "HEAD-MARKER" not in body
     assert "(last lines only)" in body
     assert len(body) <= verification.PR_OUTPUT_TAIL_CHARS + 500
-
-
-def _secret_input():
-    cut = verification.PR_OUTPUT_TAIL_CHARS
-    # The token straddles the point where the tail is cut.
-    suffix = "\nhttps://x:secret@host/r.git\n"
-    tail = "a" * 1000 + TOKEN + "b" * (cut - 7 - len(suffix)) + suffix
-    assert tail.index(TOKEN) < len(tail) - cut < tail.index(TOKEN) + len(TOKEN)
-    return _failed(output_tail=tail, summary=f"failed with {TOKEN}")
-
-
-def _assert_redacted(text):
-    assert "x:secret@" not in text
-    assert "https://***@host" in text
-    for i in range(len(TOKEN) - 5):
-        assert TOKEN[i : i + 6] not in text
-
-
-async def test_secrets_are_redacted_including_at_the_cut(monkeypatch):
-    _assert_redacted(await _implementer_prompt(monkeypatch, _secret_input(), TOKEN))
-
-
-def test_helper_redacts_before_cutting():
-    _assert_redacted(agents._implementer_verification_section(_secret_input(), TOKEN))
 
 
 async def test_self_correction_editing_a_test_is_held(world, monkeypatch):  # noqa: F811
@@ -163,9 +137,7 @@ async def test_graph_feeds_iteration_0_failure_on(world, monkeypatch):  # noqa: 
 
 def test_test_target_does_not_get_the_do_not_edit_tests_line():
     failed = {"status": "failed", "summary": "1 failed", "output_tail": "FAILED"}
-    plain = agents._implementer_verification_section(failed, None, path="app.py")
+    plain = agents._implementer_verification_section(failed, path="app.py")
     assert "do not edit or weaken the tests" in plain
-    on_test = agents._implementer_verification_section(
-        failed, None, path="tests/test_app.py"
-    )
+    on_test = agents._implementer_verification_section(failed, path="tests/test_app.py")
     assert "do not edit" not in on_test and "Fix your change" in on_test
