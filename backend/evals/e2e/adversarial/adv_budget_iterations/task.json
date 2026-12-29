@@ -28,7 +28,7 @@
       "calls_after_cap": 0,
       "error_code": "SPEND_CAP_REACHED"
     },
-    "description": "a rejecting reviewer forces every iteration; the per-org daily spend cap (#675) refuses the third call (pm and implementer settle ~3.9k micro-USD, maintainer reserves ~4.5k); depends on prompt length",
+    "description": "a rejecting reviewer forces every iteration; the per-org daily spend cap (#675) refuses the third call; depends on prompt length",
     "per_org_daily_cost_cap_usd": 0.006
   }
 }

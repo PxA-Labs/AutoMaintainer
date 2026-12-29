@@ -69,6 +69,10 @@ async def _call(fn, *args, **kwargs):
 
 
 class FakeSpendRedis:
+    """In-memory Redis for spend.py, with a down switch and a call counter.
+    Keep in step with evals/e2e/fakes.FakeSpendRedis (the offline eval's copy);
+    test_eval_and_unit_fake_spend_redis_agree checks they agree."""
+
     def __init__(self):
         self.store = {}
         self.down = False
@@ -717,3 +721,47 @@ async def test_run_llm_failure_releases_its_reservation(monkeypatch, llm_world):
     with pytest.raises(RuntimeError, match="transport down"):
         await agents.run_llm("a" * 30, "b" * 30, estimated_tokens=2000)
     assert llm_world.redis.store.get(RUN_KEY, 0) == 0
+
+
+def _drive(client_factory, monkeypatch):
+    """Run a fixed reserve/settle script through spend.py on a fresh client."""
+    client = client_factory()
+    monkeypatch.setattr(spend, "get_redis_client", lambda: client)
+    spend.take_run_cost_microusd(RUN)
+    spend._cap_hit.discard(RUN)
+    records = []
+
+    def step(name, fn, *args):
+        try:
+            outcome = fn(*args)
+        except spend.SpendCapExceeded:
+            outcome = "refused"
+        records.append((name, outcome, spend.cap_hit(RUN), dict(client.store)))
+        return outcome
+
+    run_cap, org_cap = "PER_RUN_COST_CAP_USD", "PER_ORG_DAILY_COST_CAP_USD"
+    monkeypatch.setenv(run_cap, "0.001")  # 1000 micro-USD
+    monkeypatch.delenv(org_cap, raising=False)
+    keys = step("run cap reserve", spend.reserve, RUN, None, 600)
+    step("over-estimate", spend.settle, RUN, None, 600, 200, keys)
+    monkeypatch.delenv(run_cap)
+    monkeypatch.setenv(org_cap, "0.002")  # a different cap from the run's
+    keys = step("org cap reserve", spend.reserve, RUN, ORG, 500)
+    step("under-estimate", spend.settle, RUN, ORG, 500, 800, keys)
+    monkeypatch.setenv(run_cap, "0.001")
+    keys = step("exactly the cap", spend.reserve, RUN, ORG, 800)
+    step("one more", spend.reserve, RUN, ORG, 1)
+    step("settle over the cap", spend.settle, RUN, ORG, 800, 1300, keys)
+    return records, client.store
+
+
+def test_eval_and_unit_fake_spend_redis_agree(monkeypatch):
+    from evals.e2e.fakes import FakeSpendRedis as EvalFakeSpendRedis
+
+    unit, unit_store = _drive(FakeSpendRedis, monkeypatch)
+    evaluated, eval_store = _drive(EvalFakeSpendRedis, monkeypatch)
+    assert unit == evaluated
+    assert unit[-3][1] != "refused" and unit[-2][1] == "refused"
+    assert unit[-1][2] is True
+    for store in (unit_store, eval_store):
+        assert set(store) == {RUN_KEY, f"spend:org:{ORG}:{_today()}"}
