@@ -12,15 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### CI/CD & Infrastructure
 
 - Move four workflows off pull_request_target, which GitHub now blocks on public repos ([#712](https://github.com/PxA-Labs/AutoMaintainer/pull/712)) - @purvanshjoshi
+- **dashboard**: Pause Vercel Git deployments ([#671](https://github.com/PxA-Labs/AutoMaintainer/pull/671)) - @purvanshjoshi
+- **dependabot**: Hold TypeScript majors and group monaco-editor with its loader ([#662](https://github.com/PxA-Labs/AutoMaintainer/pull/662)) (closes [#652](https://github.com/PxA-Labs/AutoMaintainer/issues/652)) - @purvanshjoshi
 - **backend**: Run the adk and rag extra tests and pin black and flake8 ([#538](https://github.com/PxA-Labs/AutoMaintainer/pull/538)) - @purvanshjoshi
 - Fix action pins, least-privilege tokens, frontend unit tests and keep-alive diagnostics ([#496](https://github.com/PxA-Labs/AutoMaintainer/pull/496)) - @purvanshjoshi
 - End-to-end docker compose smoke test (api, worker, beat, redis) ([#468](https://github.com/PxA-Labs/AutoMaintainer/pull/468)) - @purvanshjoshi
 ### Refactoring
 
+- **agents**: Share the cancel check and test the Implementer retry against the real spend cap ([#705](https://github.com/PxA-Labs/AutoMaintainer/pull/705)) (closes [#697](https://github.com/PxA-Labs/AutoMaintainer/issues/697), [#698](https://github.com/PxA-Labs/AutoMaintainer/issues/698)) - @purvanshjoshi
+- **agents**: Move mid-file imports to the top import block ([#668](https://github.com/PxA-Labs/AutoMaintainer/pull/668)) (closes [#115](https://github.com/PxA-Labs/AutoMaintainer/issues/115)) - @purvanshjoshi
 - **agents**: Make importing agents free of I/O and build the graph on first use ([#515](https://github.com/PxA-Labs/AutoMaintainer/pull/515)) - @purvanshjoshi
 - **agents**: JSON-only PM/Maintainer decisions; fix(observability): bound metric labels ([#465](https://github.com/PxA-Labs/AutoMaintainer/pull/465)) (closes [#403](https://github.com/PxA-Labs/AutoMaintainer/issues/403), [#404](https://github.com/PxA-Labs/AutoMaintainer/issues/404)) - @purvanshjoshi
 ### Testing & Quality Assurance
 
+- **evals**: Drop stale cost figures from the budget tasks and keep the two FakeSpendRedis copies in step ([#707](https://github.com/PxA-Labs/AutoMaintainer/pull/707)) (closes [#691](https://github.com/PxA-Labs/AutoMaintainer/issues/691), [#692](https://github.com/PxA-Labs/AutoMaintainer/issues/692)) - @purvanshjoshi
+- **evals**: Add auto-policy e2e runs, an offline adversarial suite and e2e compare ([#683](https://github.com/PxA-Labs/AutoMaintainer/pull/683)) - @purvanshjoshi
+- **deploy**: Check env ignore rules with git check-ignore instead of a literal line ([#626](https://github.com/PxA-Labs/AutoMaintainer/pull/626)) - @purvanshjoshi
 - **dashboard**: Gate e2e smoke on an axe WCAG 2.1 AA audit and fix the violations it found ([#464](https://github.com/PxA-Labs/AutoMaintainer/pull/464)) (closes [#407](https://github.com/PxA-Labs/AutoMaintainer/issues/407)) - @purvanshjoshi
 - **engine**: Add a concurrency and isolation suite for AutoMaintainerEngine ([#522](https://github.com/PxA-Labs/AutoMaintainer/pull/522)) - @purvanshjoshi
 - **redteam**: Add prompt-injection red-team fixtures and CI job ([#485](https://github.com/PxA-Labs/AutoMaintainer/pull/485)) - @purvanshjoshi
@@ -28,6 +35,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **dashboard**: Enforce jsx-a11y lint rules and add a Playwright smoke suite in CI ([#461](https://github.com/PxA-Labs/AutoMaintainer/pull/461)) - @purvanshjoshi
 ### Features
 
+- **change-limits**: Hold snapshot and RSpec support changes, and deny dependency manifests ([#711](https://github.com/PxA-Labs/AutoMaintainer/pull/711)) (closes [#708](https://github.com/PxA-Labs/AutoMaintainer/issues/708)) - @purvanshjoshi
+- **verification**: Scrub known secret formats from test output, share the tail logic and document the Implementer input ([#709](https://github.com/PxA-Labs/AutoMaintainer/pull/709)) (closes [#699](https://github.com/PxA-Labs/AutoMaintainer/issues/699), [#700](https://github.com/PxA-Labs/AutoMaintainer/issues/700), [#701](https://github.com/PxA-Labs/AutoMaintainer/issues/701)) - @purvanshjoshi
+- **change-limits**: Cover tsx/jsx, test/ and Go test files in the test-change hold ([#706](https://github.com/PxA-Labs/AutoMaintainer/pull/706)) (closes [#704](https://github.com/PxA-Labs/AutoMaintainer/issues/704)) - @purvanshjoshi
+- **agents**: Retry an invalid model reply before failing the run ([#696](https://github.com/PxA-Labs/AutoMaintainer/pull/696)) (closes [#689](https://github.com/PxA-Labs/AutoMaintainer/issues/689)) - @purvanshjoshi
+- **agents**: Give the Implementer the failing test output so it can fix its own change ([#695](https://github.com/PxA-Labs/AutoMaintainer/pull/695)) (closes [#688](https://github.com/PxA-Labs/AutoMaintainer/issues/688)) - @purvanshjoshi
+- **agents**: Read AGENTS.md and CONTRIBUTING.md from the base branch as repository guidance ([#694](https://github.com/PxA-Labs/AutoMaintainer/pull/694)) (closes [#687](https://github.com/PxA-Labs/AutoMaintainer/issues/687)) - @purvanshjoshi
+- **change-limits**: Hold agent PRs that change or delete existing tests ([#693](https://github.com/PxA-Labs/AutoMaintainer/pull/693)) (closes [#685](https://github.com/PxA-Labs/AutoMaintainer/issues/685)) - @purvanshjoshi
+- **api**: Add org- and repo-level pause and a merge freeze ([#682](https://github.com/PxA-Labs/AutoMaintainer/pull/682)) (closes [#676](https://github.com/PxA-Labs/AutoMaintainer/issues/676)) - @purvanshjoshi
+- **runtime**: Add a fail-closed per-run and per-org LLM spend cap ([#684](https://github.com/PxA-Labs/AutoMaintainer/pull/684)) (closes [#675](https://github.com/PxA-Labs/AutoMaintainer/issues/675)) - @purvanshjoshi
+- **change-limits**: Add a hardline floor that change_limits.allow cannot override ([#680](https://github.com/PxA-Labs/AutoMaintainer/pull/680)) (closes [#677](https://github.com/PxA-Labs/AutoMaintainer/issues/677)) - @purvanshjoshi
+- Ignore local .env files while keeping .env.example tracked ([#612](https://github.com/PxA-Labs/AutoMaintainer/pull/612)) - @Shivamkumar31
 - **agents**: Structured JSON decisions for PM and Maintainer, validate Implementer output ([#459](https://github.com/PxA-Labs/AutoMaintainer/pull/459)) - @purvanshjoshi
 - **rag**: Add engine retriever injection and a Terraform switch to deploy code retrieval ([#541](https://github.com/PxA-Labs/AutoMaintainer/pull/541)) - @purvanshjoshi
 - **observability**: Record run, token and cost metrics from the worker and require Redis AUTH ([#540](https://github.com/PxA-Labs/AutoMaintainer/pull/540)) - @purvanshjoshi
@@ -58,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ci**: Implement industry-standard changelog sync, PR title linter, and release automation ([#176](https://github.com/PxA-Labs/AutoMaintainer/pull/176)) (closes [#158](https://github.com/PxA-Labs/AutoMaintainer/issues/158)) - @purvanshjoshi
 ### Architecture & Core Agent Platform
 
+- **dashboard**: Add AWS Amplify build settings ([#670](https://github.com/PxA-Labs/AutoMaintainer/pull/670)) - @purvanshjoshi
 - revert: Web-first SaaS architecture changes ([#166](https://github.com/PxA-Labs/AutoMaintainer/pull/166)) - @purvanshjoshi
 - feat: Phase 4 - Integrate Native AST Mapping ([#25](https://github.com/PxA-Labs/AutoMaintainer/pull/25)) - @purvanshjoshi
 - feat: Phase 3 - Build Split-Pane Web IDE Interface ([#24](https://github.com/PxA-Labs/AutoMaintainer/pull/24)) - @purvanshjoshi
@@ -87,6 +106,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 
+- **verification**: Redact test output once, before it is stored, published or prompted ([#703](https://github.com/PxA-Labs/AutoMaintainer/pull/703)) - @purvanshjoshi
+- **agents**: Do not retry an Implementer refusal, and fix the test-target wording ([#702](https://github.com/PxA-Labs/AutoMaintainer/pull/702)) - @purvanshjoshi
+- **pause**: Stop runs paused before they start and test the spend cap in the adversarial suite ([#690](https://github.com/PxA-Labs/AutoMaintainer/pull/690)) (closes [#686](https://github.com/PxA-Labs/AutoMaintainer/issues/686)) - @purvanshjoshi
+- **agents**: Require a passing verification status before merging under MERGE_POLICY=auto ([#678](https://github.com/PxA-Labs/AutoMaintainer/pull/678)) (closes [#674](https://github.com/PxA-Labs/AutoMaintainer/issues/674)) - @purvanshjoshi
+- **api**: Reap the GitNexus child on shutdown and log its failures ([#669](https://github.com/PxA-Labs/AutoMaintainer/pull/669)) - @purvanshjoshi
+- **deps**: Resolve filelock, cross-spawn, dompurify and minimatch advisories ([#611](https://github.com/PxA-Labs/AutoMaintainer/pull/611)) - @purvanshjoshi
 - **trust**: Check trigger actors by GitHub user id, not stored login ([#494](https://github.com/PxA-Labs/AutoMaintainer/pull/494)) (closes [#491](https://github.com/PxA-Labs/AutoMaintainer/issues/491)) - @purvanshjoshi
 - **agents**: Only reuse a run issue the run itself opened ([#493](https://github.com/PxA-Labs/AutoMaintainer/pull/493)) (closes [#490](https://github.com/PxA-Labs/AutoMaintainer/issues/490), [#492](https://github.com/PxA-Labs/AutoMaintainer/issues/492)) - @purvanshjoshi
 - **engine**: Finish the SDK follow-ups: completed-write cancel race, FakeDB unique index, startup .env, distribution name ([#529](https://github.com/PxA-Labs/AutoMaintainer/pull/529)) (closes [#524](https://github.com/PxA-Labs/AutoMaintainer/issues/524)) - @purvanshjoshi
@@ -151,6 +176,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation & Blueprints
 
+- **research**: Hermes-style autonomy gap analysis and roadmap ([#672](https://github.com/PxA-Labs/AutoMaintainer/pull/672)) - @purvanshjoshi
+- **deploy**: Run the backend on one Google Cloud VM ([#667](https://github.com/PxA-Labs/AutoMaintainer/pull/667)) - @purvanshjoshi
 - **security**: State the support policy for Python SDK releases ([#565](https://github.com/PxA-Labs/AutoMaintainer/pull/565)) - @purvanshjoshi
 - **verification,observability**: Correct the audit backend column, settings, env allowlist, red-team list and label rule ([#575](https://github.com/PxA-Labs/AutoMaintainer/pull/575)) - @purvanshjoshi
 - **evals**: Explain how to add end-to-end tasks and Reviewer cases, and how to read a report ([#574](https://github.com/PxA-Labs/AutoMaintainer/pull/574)) - @purvanshjoshi
@@ -188,6 +215,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependency Updates & Maintenance
 
+- Remove Google Cloud deployment and GCP-only integrations ([#665](https://github.com/PxA-Labs/AutoMaintainer/pull/665)) - @purvanshjoshi
+- **deps**: Bump litellm from 1.115.0 to 1.115.1 in /backend ([#664](https://github.com/PxA-Labs/AutoMaintainer/pull/664)) - @dependabot[bot]
+- **deps**: Bump fastapi from 0.168.4 to 0.168.5 in /backend ([#663](https://github.com/PxA-Labs/AutoMaintainer/pull/663)) - @dependabot[bot]
+- **deps**: Bump release-drafter/release-drafter from 7.11.0 to 8.0.0 ([#635](https://github.com/PxA-Labs/AutoMaintainer/pull/635)) - @dependabot[bot]
+- **deps**: Bump litellm from 1.114.0 to 1.115.0 in /backend ([#661](https://github.com/PxA-Labs/AutoMaintainer/pull/661)) - @dependabot[bot]
+- **deps**: Bump langchain from 1.7.0 to 1.7.1 in /backend ([#660](https://github.com/PxA-Labs/AutoMaintainer/pull/660)) - @dependabot[bot]
+- **deps**: Bump langchain-core from 1.9.5 to 1.9.6 in /backend ([#659](https://github.com/PxA-Labs/AutoMaintainer/pull/659)) - @dependabot[bot]
+- **deps**: Bump fastapi from 0.166.0 to 0.168.4 in /backend ([#658](https://github.com/PxA-Labs/AutoMaintainer/pull/658)) - @dependabot[bot]
+- **deps**: Bump supabase from 2.34.1 to 2.34.3 in /backend ([#657](https://github.com/PxA-Labs/AutoMaintainer/pull/657)) - @dependabot[bot]
+- **deps**: Bump google-genai from 3.11.0 to 3.12.0 in /backend ([#656](https://github.com/PxA-Labs/AutoMaintainer/pull/656)) - @dependabot[bot]
+- **deps**: Bump google-adk from 2.16.1 to 2.17.1 in /backend ([#654](https://github.com/PxA-Labs/AutoMaintainer/pull/654)) - @dependabot[bot]
+- **deps**: Bump pyyaml from 6.0.4 to 6.0.5 in /backend ([#651](https://github.com/PxA-Labs/AutoMaintainer/pull/651)) - @dependabot[bot]
+- **deps**: Bump langgraph from 1.3.5 to 1.3.6 in /backend ([#650](https://github.com/PxA-Labs/AutoMaintainer/pull/650)) - @dependabot[bot]
+- **deps**: Bump lucide-react from 1.93.0 to 1.96.0 in /dashboard ([#649](https://github.com/PxA-Labs/AutoMaintainer/pull/649)) - @dependabot[bot]
+- **deps**: Bump @supabase/supabase-js from 2.120.1 to 2.121.0 in /dashboard ([#648](https://github.com/PxA-Labs/AutoMaintainer/pull/648)) - @dependabot[bot]
+- **deps-dev**: Bump @playwright/test from 1.66.0 to 1.66.1 in /dashboard ([#647](https://github.com/PxA-Labs/AutoMaintainer/pull/647)) - @dependabot[bot]
+- **deps**: Bump google-github-actions/auth from 3.0.0 to 3.1.0 ([#655](https://github.com/PxA-Labs/AutoMaintainer/pull/655)) - @dependabot[bot]
+- **deps**: Bump codecov/codecov-action from 7.1.1 to 7.2.0 ([#653](https://github.com/PxA-Labs/AutoMaintainer/pull/653)) - @dependabot[bot]
+- **deps**: Bump the nextjs group across 1 directory with 2 updates ([#628](https://github.com/PxA-Labs/AutoMaintainer/pull/628)) - @dependabot[bot]
+- **deps**: Bump framer-motion from 15.0.2 to 15.0.3 in /dashboard ([#633](https://github.com/PxA-Labs/AutoMaintainer/pull/633)) - @dependabot[bot]
+- **deps**: Bump the codeql-action group with 4 updates ([#629](https://github.com/PxA-Labs/AutoMaintainer/pull/629)) - @dependabot[bot]
+- **deps-dev**: Bump @types/react from 19.3.3 to 19.3.4 in /dashboard ([#630](https://github.com/PxA-Labs/AutoMaintainer/pull/630)) - @dependabot[bot]
+- **deps**: Bump google-adk from 2.16.0 to 2.16.1 in /backend ([#631](https://github.com/PxA-Labs/AutoMaintainer/pull/631)) - @dependabot[bot]
+- **deps**: Bump google-genai from 3.8.0 to 3.11.0 in /backend ([#632](https://github.com/PxA-Labs/AutoMaintainer/pull/632)) - @dependabot[bot]
+- **deps**: Bump redis from 8.2.0 to 8.2.1 in /backend ([#634](https://github.com/PxA-Labs/AutoMaintainer/pull/634)) - @dependabot[bot]
+- **deps-dev**: Bump jsdom from 31.0.1 to 31.3.0 in /dashboard ([#636](https://github.com/PxA-Labs/AutoMaintainer/pull/636)) - @dependabot[bot]
+- **deps**: Bump @supabase/supabase-js from 2.120.0 to 2.120.1 in /dashboard ([#638](https://github.com/PxA-Labs/AutoMaintainer/pull/638)) - @dependabot[bot]
+- **deps**: Bump uvicorn from 0.56.0 to 0.58.0 in /backend ([#639](https://github.com/PxA-Labs/AutoMaintainer/pull/639)) - @dependabot[bot]
+- **deps-dev**: Bump @types/node from 26.6.11 to 26.6.12 in /dashboard ([#640](https://github.com/PxA-Labs/AutoMaintainer/pull/640)) - @dependabot[bot]
+- **deps-dev**: Bump black from 26.10.1 to 26.12.0 in /backend ([#642](https://github.com/PxA-Labs/AutoMaintainer/pull/642)) - @dependabot[bot]
+- **deps**: Bump lucide-react from 1.89.0 to 1.93.0 in /dashboard ([#643](https://github.com/PxA-Labs/AutoMaintainer/pull/643)) - @dependabot[bot]
+- **deps**: Bump litellm from 1.113.0 to 1.114.0 in /backend ([#644](https://github.com/PxA-Labs/AutoMaintainer/pull/644)) - @dependabot[bot]
+- **deps-dev**: Bump @playwright/test from 1.65.2 to 1.66.0 in /dashboard ([#645](https://github.com/PxA-Labs/AutoMaintainer/pull/645)) - @dependabot[bot]
+- **deps**: Bump langchain from 1.5.3 to 1.7.0 in /backend ([#637](https://github.com/PxA-Labs/AutoMaintainer/pull/637)) - @dependabot[bot]
+- **deps**: Bump lucide-react from 1.86.0 to 1.89.0 in /dashboard ([#615](https://github.com/PxA-Labs/AutoMaintainer/pull/615)) - @dependabot[bot]
+- **deps**: Bump cryptography from 51.0.0 to 51.0.1 in /backend ([#625](https://github.com/PxA-Labs/AutoMaintainer/pull/625)) - @dependabot[bot]
+- **deps**: Bump langchain from 1.5.2 to 1.5.3 in /backend ([#624](https://github.com/PxA-Labs/AutoMaintainer/pull/624)) - @dependabot[bot]
+- **deps**: Bump fastapi from 0.165.0 to 0.166.0 in /backend ([#623](https://github.com/PxA-Labs/AutoMaintainer/pull/623)) - @dependabot[bot]
+- **deps**: Bump langgraph from 1.2.25 to 1.3.0 in /backend ([#622](https://github.com/PxA-Labs/AutoMaintainer/pull/622)) - @dependabot[bot]
+- **deps**: Bump pygithub from 2.10.0 to 2.11.0 in /backend ([#621](https://github.com/PxA-Labs/AutoMaintainer/pull/621)) - @dependabot[bot]
+- **deps**: Bump langchain-core from 1.8.5 to 1.9.3 in /backend ([#620](https://github.com/PxA-Labs/AutoMaintainer/pull/620)) - @dependabot[bot]
+- **deps**: Bump litellm from 1.112.0 to 1.113.0 in /backend ([#619](https://github.com/PxA-Labs/AutoMaintainer/pull/619)) - @dependabot[bot]
+- **deps**: Bump uvicorn from 0.55.0 to 0.56.0 in /backend ([#618](https://github.com/PxA-Labs/AutoMaintainer/pull/618)) - @dependabot[bot]
+- **deps**: Bump google-genai from 3.6.1 to 3.8.0 in /backend ([#616](https://github.com/PxA-Labs/AutoMaintainer/pull/616)) - @dependabot[bot]
+- **deps**: Bump framer-motion from 14.14.0 to 15.0.2 in /dashboard ([#617](https://github.com/PxA-Labs/AutoMaintainer/pull/617)) - @dependabot[bot]
+- **deps**: Bump the nextjs group in /dashboard with 2 updates ([#613](https://github.com/PxA-Labs/AutoMaintainer/pull/613)) - @dependabot[bot]
+- **deps**: Bump the codeql-action group with 4 updates ([#614](https://github.com/PxA-Labs/AutoMaintainer/pull/614)) - @dependabot[bot]
+- **deps**: Bump lucide-react from 1.80.0 to 1.86.0 in /dashboard ([#602](https://github.com/PxA-Labs/AutoMaintainer/pull/602)) - @dependabot[bot]
+- **deps**: Bump litellm from 1.111.0 to 1.112.0 in /backend ([#610](https://github.com/PxA-Labs/AutoMaintainer/pull/610)) - @dependabot[bot]
+- **deps**: Bump uvicorn from 0.54.0 to 0.55.0 in /backend ([#608](https://github.com/PxA-Labs/AutoMaintainer/pull/608)) - @dependabot[bot]
+- **deps**: Bump langchain-core from 1.8.4 to 1.8.5 in /backend ([#607](https://github.com/PxA-Labs/AutoMaintainer/pull/607)) - @dependabot[bot]
+- **deps**: Bump langgraph from 1.2.24 to 1.2.25 in /backend ([#606](https://github.com/PxA-Labs/AutoMaintainer/pull/606)) - @dependabot[bot]
+- **deps**: Bump google-genai from 2.34.0 to 3.6.1 in /backend ([#605](https://github.com/PxA-Labs/AutoMaintainer/pull/605)) - @dependabot[bot]
+- **deps**: Bump cryptography from 50.0.2 to 51.0.0 in /backend ([#603](https://github.com/PxA-Labs/AutoMaintainer/pull/603)) - @dependabot[bot]
+- **deps-dev**: Bump @playwright/test from 1.65.1 to 1.65.2 in /dashboard ([#604](https://github.com/PxA-Labs/AutoMaintainer/pull/604)) - @dependabot[bot]
+- **deps-dev**: Bump @types/node from 26.6.10 to 26.6.11 in /dashboard ([#601](https://github.com/PxA-Labs/AutoMaintainer/pull/601)) - @dependabot[bot]
+- **deps**: Bump @supabase/supabase-js from 2.119.2 to 2.120.0 in /dashboard ([#599](https://github.com/PxA-Labs/AutoMaintainer/pull/599)) - @dependabot[bot]
+- **deps**: Bump the nextjs group in /dashboard with 2 updates ([#597](https://github.com/PxA-Labs/AutoMaintainer/pull/597)) - @dependabot[bot]
+- **deps**: Bump actions/setup-node from 7.1.0 to 7.2.0 ([#600](https://github.com/PxA-Labs/AutoMaintainer/pull/600)) - @dependabot[bot]
+- **deps**: Bump astral-sh/setup-uv from 10.4.0 to 10.4.2 ([#598](https://github.com/PxA-Labs/AutoMaintainer/pull/598)) - @dependabot[bot]
 - **deps**: Bump redis from 8.1.0 to 8.2.0 in /backend ([#593](https://github.com/PxA-Labs/AutoMaintainer/pull/593)) - @dependabot[bot]
 - **deps**: Bump litellm from 1.110.0 to 1.111.0 in /backend ([#592](https://github.com/PxA-Labs/AutoMaintainer/pull/592)) - @dependabot[bot]
 - **deps**: Bump pyyaml from 6.0.3 to 6.0.4 in /backend ([#591](https://github.com/PxA-Labs/AutoMaintainer/pull/591)) - @dependabot[bot]
