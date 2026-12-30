@@ -1,7 +1,10 @@
 name: PR Size Labeler
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on
+# public repos by default since 2026-12-02. Fork PRs get a read-only token and
+# cannot be labeled, so the job runs for branches in this repo only.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -9,6 +12,7 @@ permissions:
 
 jobs:
   label_pr_size:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write

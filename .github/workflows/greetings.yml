@@ -1,5 +1,10 @@
 name: Greetings
-on: [pull_request_target, issues]
+# Issues only. The PR greeting used pull_request_target, which GitHub blocks on
+# public repos by default since 2026-12-02, and with pull_request a first PR
+# from a fork gets a read-only token and cannot be commented on.
+on:
+  issues:
+    types: [opened]
 permissions:
   contents: read
 jobs:
@@ -7,10 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       issues: write
-      pull-requests: write
     steps:
     - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
       with:
         repo_token: ${{ secrets.GITHUB_TOKEN }}
         issue_message: "Welcome to AutoMaintainer! 👋 Thank you for opening your first issue. A maintainer or our AI agent will review it shortly."
-        pr_message: "Welcome to AutoMaintainer! 🚀 Thank you for submitting your first Pull Request. Our CI pipelines are running, and a maintainer will review your code soon!"

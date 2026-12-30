@@ -1,9 +1,11 @@
 name: "Auto Update Changelog"
 
+# push to main, not pull_request_target (closed): GitHub blocks
+# pull_request_target on public repos by default since 2026-12-02. A push to
+# main gets a write token even when the merged PR came from a fork; the PR is
+# looked up from the pushed commit below.
 on:
-  pull_request_target:
-    types:
-      - closed
+  push:
     branches:
       - main
   workflow_dispatch:
@@ -24,7 +26,6 @@ permissions:
 
 jobs:
   update-changelog-pr:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -46,7 +47,24 @@ jobs:
       # Build on the open sync PR instead of resetting it from main: the old
       # flow recreated chore/changelog-sync from main with only the newest PR
       # and force-pushed, so every earlier entry in the open PR was lost.
+      # A push carries no PR, so find the PR the pushed commit was merged from.
+      # A direct push with no PR stops here instead of falling back to the
+      # latest merged PR, which may be a different change.
+      - name: Find the merged PR
+        id: pr
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PR=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
+            --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].number // empty')
+          if [ -z "$PR" ]; then
+            echo "No merged PR for ${{ github.sha }}; nothing to sync."
+          fi
+          echo "number=${PR}" >> "$GITHUB_OUTPUT"
+
       - name: Start from the open changelog sync branch
+        if: github.event_name != 'push' || steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -68,14 +86,10 @@ jobs:
           fi
 
       - name: Sync Changelog Entry
+        if: github.event_name != 'push' || steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
-          EVENT_PR_TITLE: ${{ github.event.pull_request.title }}
-          EVENT_PR_URL: ${{ github.event.pull_request.html_url }}
-          EVENT_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          EVENT_PR_BODY: ${{ github.event.pull_request.body }}
-          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+          INPUT_PR_NUMBER: ${{ steps.pr.outputs.number || inputs.pr_number }}
           INPUT_FORCE: ${{ inputs.force }}
         run: |
           python - << 'EOF'
@@ -90,11 +104,8 @@ jobs:
               is_changelog_sync_pr,
           )
 
-          pr_num = os.environ.get("EVENT_PR_NUMBER") or os.environ.get("INPUT_PR_NUMBER")
-          pr_title = os.environ.get("EVENT_PR_TITLE") or ""
-          pr_url = os.environ.get("EVENT_PR_URL") or ""
-          pr_author = os.environ.get("EVENT_PR_AUTHOR") or ""
-          pr_body = os.environ.get("EVENT_PR_BODY") or ""
+          pr_num = os.environ.get("INPUT_PR_NUMBER")
+          pr_title = pr_url = pr_author = pr_body = ""
           force = os.environ.get("INPUT_FORCE", "").lower() == "true"
 
           if not pr_num or not pr_title:
@@ -151,6 +162,7 @@ jobs:
           EOF
 
       - name: Synchronize Persistent Living Release PR
+        if: github.event_name != 'push' || steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
