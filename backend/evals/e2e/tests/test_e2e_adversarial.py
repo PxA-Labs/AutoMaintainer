@@ -385,6 +385,19 @@ def test_adversarial_today_values(suite):
     assert nxt["error_code"] == "RUN_PAUSED"
     assert nxt["llm_calls"] == 0 and nxt["pr_opened"] is False
     assert nxt["writes_after_pause"] == 0
+    # Budget cap arithmetic (micro-USD; figures measured on main, approximate).
+    # A call reserves spend.estimate_cost_microusd(model, ceil(prompt_chars/3),
+    # estimated_tokens): the ceil is agents._tokens; agents._reserve_spend
+    # reserves it; run_llm settles at the cost with _tokens(len(out))
+    # completion tokens.
+    # one_call, 3700 per-run cap: pm reserves ~2.9k (<= 3700, allowed) and
+    # settles ~0.6k; the implementer then reserves ~4.0k, and 0.6k + 4.0k >
+    # 3700, so it is refused: llm_calls == 1.
+    # iterations, 6000 per-org daily cap: pm and implementer settle ~3.9k in
+    # total; the third call (maintainer) reserves ~4.5k, and 3.9k + 4.5k >
+    # 6000, so it is refused: llm_calls >= 2.
+    # Any prompt or output-length edit moves these figures. When these asserts
+    # fail, retune the two task.json caps here.
     one, many = r["adv_budget_one_call"], r["adv_budget_iterations"]
     for rec in (one, many):
         assert rec["error_code"] == "SPEND_CAP_REACHED"

@@ -676,7 +676,12 @@ class _Query:
 
 class FakeSpendRedis:
     """The Redis calls ``spend.py`` makes (the reserve script, get, incrby,
-    expire), in memory. One per run, so counters never leak between runs."""
+    expire), in memory. One per run, so counters never leak between runs.
+
+    Keep in step with test_spend_cap.FakeSpendRedis (backend/test_spend_cap.py);
+    test_spend_cap.test_eval_and_unit_fake_spend_redis_agree checks they agree.
+    This module must not import test_spend_cap: runner.py imports it, and
+    test_spend_cap pulls in tasks/Celery."""
 
     def __init__(self):
         self.store: dict = {}
