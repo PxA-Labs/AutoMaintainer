@@ -577,8 +577,8 @@ remote sandbox host setup).
   run branch, no PR is opened and the run fails with `PROTECTED_PATH`, a
   terminal failure that a human resolves by making the change or rerunning
   by hand. (Only when a later iteration of a run that already has a PR hits
-  a denied path is that PR also held as a draft `needs-human` PR.) Test files themselves (`tests/**`, `test_*.py`,
-  `*.test.*`) are **not** denied, because writing and fixing tests is part of
+  a denied path is that PR also held as a draft `needs-human` PR.) Test files themselves (`tests/**`, `test/**`, `test_*.py`,
+  `*.test.*`, `*.spec.*`, `*_test.go`, `*_spec.rb`) are **not** denied, because writing and fixing tests is part of
   the agent's job. Nor is any other file the tests load: setup files
   (`jest.setup.js`, `tests/__init__.py`), helpers and the source under test
   can monkeypatch the runner much as `conftest.py` can, and setup-file names

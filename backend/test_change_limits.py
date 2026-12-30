@@ -429,6 +429,19 @@ def test_pr_section_lists_violations_and_is_replaced_in_place():
         "src/__tests__/a.js",
         "web/a.test.ts",
         "a.spec.js",
+        "web/a.test.tsx",
+        "a.spec.jsx",
+        "a.test.mjs",
+        "a.spec.cts",
+        "test/x.js",
+        "pkg/test/helper.go",
+        "x_test.go",
+        "pkg/x_test.go",
+        "spec/models/user_spec.rb",
+        "spec/spec_helper.rb",
+        "rails_helper.rb",
+        "a.test.cjs",
+        "app/src/test/java/FooTest.java",
     ],
 )
 def test_is_test_file(path):
@@ -445,6 +458,13 @@ def test_is_test_file(path):
         "src/testutils.py",
         "a.test.py",
         "app.py",
+        "latest.go",
+        "contest.tsx",
+        "testing/utils.ts",
+        "attest/x.go",
+        "test.go",
+        "src/testdata.ts",
+        "spec/openapi.yaml",
     ],
 )
 def test_is_not_test_file(path):
