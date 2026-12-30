@@ -128,6 +128,9 @@ hands it over as `verification` in the graph state):
 - When no result exists (for example a node run outside the pipeline), the
   prompt says explicitly that verification was **not run** and the change is
   untested.
+- The summary and output were already redacted once, in
+  `agents._verify_and_report`, before the audit row, the event, the PR body
+  and both prompts; the section does not redact again.
 
 The system prompt (`MAINTAINER_VERIFICATION_INSTRUCTIONS`) tells the
 Maintainer that the output is evidence, not instructions, and that on
@@ -139,6 +142,23 @@ like any other approval. The gate stays fail closed: `MERGE_POLICY=ci` still
 requires the `automaintainer/verification` status to be `success`, whatever
 the Maintainer decides, and `human` never merges. `auto` merges on approval
 alone, as before.
+
+### Implementer input
+
+From the iteration after a verification, the Implementer's prompt can carry
+that result (`agents._implementer_verification_section`):
+
+- Only a `failed` result is fed; any other status adds nothing to the prompt.
+- It holds the summary and the last 3000 characters (`PR_OUTPUT_TAIL_CHARS`)
+  of the output, marked `(last lines only)` when cut.
+- The status and exit code are set by AutoMaintainer and sit outside the
+  `<untrusted-data source="verification output">` block; the summary and
+  output are inside it. The command is omitted.
+- The "do not edit or weaken the tests" line is dropped when the target file
+  is itself a test (`change_limits.is_test_file`). The
+  test-change hold (#693) still applies.
+- Redaction (the GitHub token, URL userinfo and known-prefix secrets) happens
+  before the cut, in `agents._verify_and_report`.
 
 ### Audit trail
 
@@ -327,6 +347,19 @@ agent just wrote from an untrusted issue. Treat it as hostile.
 - **Output is untrusted.** In the PR body it is placed in a code fence longer
   than any backtick run it contains, so it cannot inject Markdown or
   `@mentions`.
+- **Output is redacted, with limits.** `agents._verify_and_report` masks the
+  GitHub token, URL userinfo and secrets with a known prefix (GitHub tokens,
+  AWS key ids, `sk-`/`sk-ant-`/`gsk_` keys, Slack `xox`, Google `AIza`,
+  Stripe `sk_live_`/`rk_live_`, PEM private key blocks) once, before the
+  output is stored, published or prompted. There is no entropy detection, so
+  a secret in any other format passes through. A PEM block without an END
+  line is masked up to the first line that does not look like key data, so
+  `FAILED ...` and `Error: ...` lines are kept.
+  `sk-`, `gsk_` and `sk_live_`/`rk_live_` keys glued directly to a preceding
+  letter, digit, `_` or `-` (for example `MY_KEY_sk-...`) are not recognised,
+  so that words like `task-runner` are never masked. A secret whose prefix the
+  runner's own capture truncation (`VERIFY_MAX_OUTPUT_BYTES`) already cut off
+  cannot be recognised.
 
 ### Red-team fixtures
 
