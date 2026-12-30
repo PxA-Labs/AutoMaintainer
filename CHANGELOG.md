@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
 ### CI/CD & Infrastructure
 
 - Move four workflows off pull_request_target, which GitHub now blocks on public repos ([#712](https://github.com/PxA-Labs/AutoMaintainer/pull/712)) - @purvanshjoshi
@@ -354,5 +356,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/PxA-Labs/AutoMaintainer/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/PxA-Labs/AutoMaintainer/releases/tag/v1.0.0
+[Unreleased]: https://github.com/PxA-Labs/AutoMaintainer/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/PxA-Labs/AutoMaintainer/releases/tag/v1.1.0

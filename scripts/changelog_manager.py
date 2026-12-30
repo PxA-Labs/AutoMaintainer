@@ -243,16 +243,22 @@ def add_entry_to_changelog(
 def update_compare_links(
     changelog_path: str,
     repo_slug: str = "PxA-Labs/AutoMaintainer",
-    latest_tag: str = "v1.0.0",
+    latest_tag: Optional[str] = None,
 ):
     """
     Appends or updates Keep a Changelog semantic comparison links at the bottom.
+    Without latest_tag, the newest "## [x.y.z]" heading in the file is used, so
+    the links follow each release instead of staying on one hard-coded tag.
     """
     if not os.path.exists(changelog_path):
         return
 
     with open(changelog_path, "r", encoding="utf-8") as f:
         content = f.read()
+
+    if latest_tag is None:
+        newest = re.search(r"^##\s+\[v?(\d+\.\d+\.\d+[^\]]*)\]", content, re.MULTILINE)
+        latest_tag = f"v{newest.group(1)}" if newest else "v1.0.0"
 
     # Remove existing compare block
     content = re.sub(r"\n\[Unreleased\]:\s+https?://[^\n]+", "", content)
