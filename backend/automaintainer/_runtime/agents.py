@@ -3144,9 +3144,7 @@ async def _generate_implementer_code(
                     AgentPhase.IMPLEMENTER,
                 ) from e
             err = str(e)
-        should_stop = _run_should_stop.get()
-        if should_stop is not None and should_stop():
-            raise RunCancelled()
+        _raise_if_stopped()
         reason = await asyncio.to_thread(pause.check_run_write)
         if reason:
             raise PipelineAbortError(
@@ -4156,6 +4154,13 @@ _run_should_stop: ContextVar[Optional[object]] = ContextVar(
 )
 
 
+def _raise_if_stopped() -> None:
+    """Raise RunCancelled if the run's engine was asked to stop; shared by node entry and the Implementer retry."""
+    should_stop = _run_should_stop.get()
+    if should_stop is not None and should_stop():
+        raise RunCancelled()
+
+
 def _is_async_node(node) -> bool:
     """Whether calling ``node`` returns a coroutine: an async function, a
     functools.partial of one (inspect unwraps partials), or an object whose
@@ -4176,21 +4181,16 @@ def _stoppable(node):
     ``__wrapped__``; ``guarded.node`` is the node.
     """
 
-    def check():
-        should_stop = _run_should_stop.get()
-        if should_stop is not None and should_stop():
-            raise RunCancelled()
-
     if _is_async_node(node):
 
         async def guarded(*args, **kwargs):
-            check()
+            _raise_if_stopped()
             return await node(*args, **kwargs)
 
     else:
 
         def guarded(*args, **kwargs):
-            check()
+            _raise_if_stopped()
             return node(*args, **kwargs)
 
     try:
