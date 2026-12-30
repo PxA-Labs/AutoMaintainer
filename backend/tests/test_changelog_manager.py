@@ -64,3 +64,22 @@ def test_entries_accumulate_in_unreleased(changelog):
     assert not cm.add_entry_to_changelog(
         str(changelog), "Bug Fixes", "- fix A ([#10](u))", 10
     )
+
+
+def test_compare_links_follow_the_newest_version_heading(tmp_path):
+    path = tmp_path / "CHANGELOG.md"
+    path.write_text(
+        "# Changelog\n\n## [Unreleased]\n\n## [1.1.0] - 2026-12-31\n\n- b\n\n"
+        "## [1.0.0] - 2026-06-20\n\n- a\n"
+    )
+    cm.update_compare_links(str(path))
+    text = path.read_text()
+    assert (
+        "[Unreleased]: https://github.com/PxA-Labs/AutoMaintainer/compare/v1.1.0...HEAD"
+        in text
+    )
+    assert (
+        "[1.1.0]: https://github.com/PxA-Labs/AutoMaintainer/releases/tag/v1.1.0"
+        in text
+    )
+    assert "v1.0.0" not in text
