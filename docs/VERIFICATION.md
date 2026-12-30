@@ -610,9 +610,16 @@ remote sandbox host setup).
   run branch, no PR is opened and the run fails with `PROTECTED_PATH`, a
   terminal failure that a human resolves by making the change or rerunning
   by hand. (Only when a later iteration of a run that already has a PR hits
-  a denied path is that PR also held as a draft `needs-human` PR.) Test files themselves (`tests/**`, `test/**`, `test_*.py`,
-  `*.test.*`, `*.spec.*`, `*_test.go`, `*_spec.rb`) are **not** denied, because writing and fixing tests is part of
-  the agent's job. Nor is any other file the tests load: setup files
+  a denied path is that PR also held as a draft `needs-human` PR.)
+  Dependency manifests (`requirements*.txt`, `Pipfile`, `go.mod`, `go.sum`,
+  `Cargo.toml`, `Gemfile`, `composer.json`, alongside `pyproject.toml`,
+  `package.json` and the lock files) are denied the same way, so a change
+  cannot add or swap a dependency unseen. Test files themselves (`tests/**`,
+  `test/**`, `test_*.py`, `tests.py`, `*.test.*`, `*.spec.*`, `*_test.go`,
+  `*_spec.rb`, `spec/support/**`, `spec/factories/**`, `testdata/**`, Jest
+  snapshots `*.snap` and `__snapshots__/**`) are **not** denied, because
+  writing and fixing tests is part of the agent's job; a change to an
+  existing one is held for a human (#685). Nor is any other file the tests load: setup files
   (`jest.setup.js`, `tests/__init__.py`), helpers and the source under test
   can monkeypatch the runner much as `conftest.py` can, and setup-file names
   are configurable, so denying by name is a partial guard. The same goes for

@@ -93,6 +93,14 @@ DEFAULT_DENYLIST = (
     "Cargo.lock",
     "Gemfile.lock",
     "composer.lock",
+    # Dependency manifests: a change adds or swaps what gets installed.
+    "requirements*.txt",
+    "Pipfile",
+    "go.mod",
+    "go.sum",
+    "Cargo.toml",
+    "Gemfile",
+    "composer.json",
     ".env*",
     "*.pem",
     "*.key",
@@ -340,8 +348,11 @@ def count_line_changes(old: str, new: str) -> tuple[int, int]:
 # `**/test/**` is the Node/Go/Ruby-minitest layout and also covers Maven/Gradle
 # `src/test/**`; it holds fixtures under test/ too, which is deliberate (a hold
 # is a draft needs-human PR, not a refusal). `spec/**` is not listed because
-# spec/ often holds API specs; RSpec is caught by name, and the two helpers
-# play conftest's role.
+# spec/ often holds API specs; RSpec is caught by name, the two helpers play
+# conftest's role, and spec/support and spec/factories hold the shared setup
+# they load (#708). Snapshots are expected output: rewriting one to match a
+# broken change passes the test. Django's tests.py and Go's testdata/ fixtures
+# count too.
 TEST_FILE_PATTERNS = (
     "test_*.py",
     "*_test.py",
@@ -369,6 +380,12 @@ TEST_FILE_PATTERNS = (
     "*_spec.rb",
     "spec_helper.rb",
     "rails_helper.rb",
+    "**/spec/support/**",
+    "**/spec/factories/**",
+    "*.snap",
+    "**/__snapshots__/**",
+    "tests.py",
+    "**/testdata/**",
 )
 
 _ASSERT_LINE = re.compile(r"^\s*(assert\b|self\.assert\w*\(|expect\()")
