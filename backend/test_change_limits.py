@@ -76,6 +76,14 @@ def test_count_line_changes_matches_a_unified_diff():
         "poetry.lock",
         "yarn.lock",
         "web/pnpm-lock.yaml",
+        "requirements.txt",
+        "requirements-dev.txt",
+        "Pipfile",
+        "go.mod",
+        "svc/go.sum",
+        "Cargo.toml",
+        "Gemfile",
+        "composer.json",
         ".env",
         "config/.env.production",
         "certs/server.pem",
@@ -442,6 +450,12 @@ def test_pr_section_lists_violations_and_is_replaced_in_place():
         "rails_helper.rb",
         "a.test.cjs",
         "app/src/test/java/FooTest.java",
+        "spec/support/helpers.rb",
+        "spec/factories/user.rb",
+        "web/__snapshots__/a.test.tsx.snap",
+        "a.snap",
+        "polls/tests.py",
+        "pkg/testdata/input.json",
     ],
 )
 def test_is_test_file(path):
@@ -465,6 +479,10 @@ def test_is_test_file(path):
         "test.go",
         "src/testdata.ts",
         "spec/openapi.yaml",
+        "spec/api/openapi.yaml",
+        "snapshot.py",
+        "attests.py",
+        "src/testdata.go",
     ],
 )
 def test_is_not_test_file(path):
