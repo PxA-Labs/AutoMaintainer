@@ -1,7 +1,10 @@
 name: PR Size Labeler
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on
+# public repos by default since 2026-12-02. Fork PRs get a read-only token and
+# cannot be labeled, so the job runs for branches in this repo only.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -9,6 +12,7 @@ permissions:
 
 jobs:
   label_pr_size:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -17,13 +21,14 @@ jobs:
         uses: pascalgn/size-label-action@56b489b027932ec0cf60438a1a5f1a19c8fc71ff # v0.5.7
         env:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+        # The action adds the "size/" prefix itself, so the names here are bare.
         with:
           sizes: >
             {
-              "0": "size/XS",
-              "20": "size/S",
-              "50": "size/M",
-              "200": "size/L",
-              "500": "size/XL",
-              "1000": "size/XXL"
+              "0": "XS",
+              "20": "S",
+              "50": "M",
+              "200": "L",
+              "500": "XL",
+              "1000": "XXL"
             }

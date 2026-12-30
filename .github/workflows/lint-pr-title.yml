@@ -1,7 +1,9 @@
 name: "Lint Pull Request Title"
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on
+# public repos by default since 2026-12-02. A read-only token is all this needs.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - edited
