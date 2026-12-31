@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **db**: Also run the contract and RLS tests on pushes to main ([#732](https://github.com/PxA-Labs/AutoMaintainer/pull/732)) - @purvanshjoshi
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump langchain-core from 1.9.6 to 1.9.7 in /backend ([#748](https://github.com/PxA-Labs/AutoMaintainer/pull/748)) - @dependabot[bot]
 - **deps**: Bump python-dotenv from 1.2.4 to 1.2.5 in /backend ([#749](https://github.com/PxA-Labs/AutoMaintainer/pull/749)) - @dependabot[bot]
 - **deps**: Bump fastapi from 0.168.5 to 0.169.1 in /backend ([#746](https://github.com/PxA-Labs/AutoMaintainer/pull/746)) - @dependabot[bot]
 - **deps**: Bump amannn/action-semantic-pull-request from 6.1.4 to 6.1.5 ([#745](https://github.com/PxA-Labs/AutoMaintainer/pull/745)) - @dependabot[bot]
