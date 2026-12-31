@@ -227,18 +227,22 @@ docker compose up --build
 # API + dashboard: http://localhost:8000   liveness: http://localhost:8000/healthz
 ```
 
-[`docker-compose.yml`](../docker-compose.yml) starts `api`, `worker`, `beat`
-and `redis`. `api` and `worker` mount the named volume `workspaces` at
+[`docker-compose.yml`](../docker-compose.yml) starts `api`, `worker`,
+`maintenance-worker`, `beat` and `redis`. `worker` consumes only `agent_runs`;
+`maintenance-worker` consumes `maintenance`, `github_sync` and `default`
+(webhooks, stale-run cleanup, repo sync), so long agent runs cannot hold them
+up. `api` and `worker` mount the named volume `workspaces` at
 `/var/lib/automaintainer/workspaces`. To add agent capacity, run
 `docker compose up --scale worker=3`; all replicas share the volume. Run only
-one `beat`.
+one `beat`. Its two 5-minute tasks expire after 240 s, so copies queued while
+no worker was free are dropped instead of running back to back.
 
 Compose sets `ENVIRONMENT=production` unless you export
 `ENVIRONMENT=development`. The `env_file` `required: false` syntax needs
 Docker Compose v2.24 or later.
 
-`api`, `worker` and `beat` start only after Redis answers `redis-cli ping`
-(`depends_on: condition: service_healthy`). The worker's healthcheck is a
+`api`, both workers and `beat` start only after Redis answers `redis-cli ping`
+(`depends_on: condition: service_healthy`). Each worker's healthcheck is a
 `celery inspect ping` of its own node. If the worker is down, `POST /start`
 answers `503` with `"code": "AGENT_WORKER_UNAVAILABLE"` and creates no run,
 instead of queueing a run nobody consumes (`AGENT_WORKER_CHECK`, below).
@@ -273,9 +277,9 @@ bash scripts/compose-smoke.sh                               # builds the image
 COMPOSE_SMOKE_SKIP_BUILD=1 bash scripts/compose-smoke.sh    # reuse automaintainer:local
 ```
 
-It starts `api`, `worker`, `beat` and `redis` under the project name
-`automaintainer-smoke`, so the volumes of a dev stack are not touched. Then it
-checks, in order:
+It starts `api`, `worker`, `maintenance-worker`, `beat` and `redis` under the
+project name `automaintainer-smoke`, so the volumes of a dev stack are not
+touched. Then it checks, in order:
 
 1. `GET /healthz` answers `200`.
 2. The worker answers `celery inspect ping`.
@@ -309,8 +313,8 @@ The script always prints `docker compose ps` and the logs of every service,
 then runs `docker compose down --volumes`, whether it passes or fails. The
 fake server answers only the PostgREST filters it implements (`eq`, `neq`,
 `is`, `in`) and returns an error for any other. If a periodic `beat` task such
-as stale-run cleanup fires during the test, that error appears in the worker
-log. This is expected and does not affect the result.
+as stale-run cleanup fires during the test, that error appears in the
+`maintenance-worker` log. This is expected and does not affect the result.
 
 ## Option B: Render
 

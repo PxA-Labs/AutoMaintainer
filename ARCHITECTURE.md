@@ -113,7 +113,7 @@ or about 512 MB of memory. Exactly one beat process must run in a deployment.
 The same image runs in every topology. [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)
 describes each one:
 
-- **Docker Compose** (`docker-compose.yml`): API, worker, beat and Redis.
+- **Docker Compose** (`docker-compose.yml`): API, agent worker, maintenance worker, beat and Redis.
 - **Render** (`render.yaml`): one service runs the API and the `agent_runs`
   worker in one container; a second runs the `maintenance,github_sync` worker
   with the embedded beat.
