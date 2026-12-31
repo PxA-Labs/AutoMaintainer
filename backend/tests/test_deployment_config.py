@@ -155,13 +155,30 @@ def test_compose_api_and_worker_share_workspace_volume(service):
     assert "redis" in svc["environment"]["REDIS_URL"]
 
 
-def test_compose_worker_consumes_every_routed_queue():
+def _worker_queues(service: str) -> set:
+    cmd = _compose()["services"][service]["command"]
+    return set(cmd[cmd.index("-Q") + 1].split(","))
+
+
+def test_compose_workers_consume_every_routed_queue():
     celery_app = (REPO_ROOT / "backend" / "celery_app.py").read_text(encoding="utf-8")
     routed = set(re.findall(r'\{"queue": "(\w+)"\}', celery_app))
+    for module in ("tasks.py", "rag_tasks.py"):  # queues set on @shared_task
+        text = (REPO_ROOT / "backend" / module).read_text(encoding="utf-8")
+        routed |= set(re.findall(r'queue="(\w+)"', text))
     assert routed, "expected task_routes in celery_app.py"
-    cmd = _compose()["services"]["worker"]["command"]
-    queues = set(cmd[cmd.index("-Q") + 1].split(","))
-    assert routed <= queues
+    assert routed <= _worker_queues("worker") | _worker_queues("maintenance-worker")
+
+
+def test_compose_agent_runs_cannot_starve_maintenance_queues():
+    # Webhooks and cleanup must not wait behind 30-minute agent runs (#722).
+    # RAG indexing (clone + embeddings) is long too, so it is not on them (#743).
+    assert _worker_queues("worker") == {"agent_runs", "rag_indexing"}
+    assert _worker_queues("maintenance-worker") == {
+        "maintenance",
+        "github_sync",
+        "default",
+    }
 
 
 def test_compose_never_enables_dangerous_flags():

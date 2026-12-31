@@ -109,9 +109,7 @@ SandboxBackendFactory = Callable[[Path], SandboxBackend]
 # Short names for backends that ship with the package. Only the worker's
 # environment path (below) knows them: AutoMaintainerConfig.sandbox_backend
 # still takes the full "package.module:factory" form.
-SANDBOX_BACKEND_ALIASES = {
-    "cloud_run_job": "automaintainer.runners.cloud_run_job_sandbox:create",
-}
+SANDBOX_BACKEND_ALIASES: dict[str, str] = {}
 
 
 def load_sandbox_backend_factory() -> Optional[SandboxBackendFactory]:

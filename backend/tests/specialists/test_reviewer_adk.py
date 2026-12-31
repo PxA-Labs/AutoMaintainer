@@ -494,13 +494,6 @@ def test_build_model_routes_groq_models_through_litellm():
     assert model.model == "groq/llama-3.3-70b-versatile"
 
 
-def test_build_model_uses_gemini_natively():
-    model = reviewer_adk.build_model("gemini-2.5-pro", None)
-    assert type(model).__name__ == "Gemini" and model.model == "gemini-2.5-pro"
-    vertex = reviewer_adk.build_model("vertex_ai/gemini-2.5-flash", None)
-    assert type(vertex).__name__ == "Gemini" and vertex.model == "gemini-2.5-flash"
-
-
 def test_importing_the_reviewer_does_not_import_adk():
     code = (
         "import sys, automaintainer._specialists.reviewer_adk as r; "

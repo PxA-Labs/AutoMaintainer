@@ -28,9 +28,16 @@ import workspace
 from automaintainer import AutoMaintainerConfig, AutoMaintainerEngine, RunResult
 from automaintainer import engine as engine_module
 from automaintainer.config import ModelRouting
-from automaintainer.context import active_engine, current_engine
+from automaintainer.context import active_config, active_engine, current_engine
 from events import AgentPhase, BaseEvent, ErrorEvent, EventEmitter, TelemetryEvent
 from test_agents_import_side_effects import BACKEND_DIR, PROBE
+
+
+def _keys():
+    """The Groq keys of the engine running in this context."""
+    config = active_config()
+    return [k.get_secret_value() for k in config.groq_api_keys] if config else None
+
 
 # --- Fakes ----------------------------------------------------------------------
 
@@ -137,7 +144,7 @@ async def probe_node(state):
         "merge_policy": merge_policy.deployment_ceiling(),
         "max_files": change_limits.default_limits().max_files,
         "verify": verification.verification_enabled(),
-        "keys": agents.get_all_groq_keys(),
+        "keys": _keys(),
     }
     await workspace.scrub_workspace_credentials()
     await asyncio.sleep(0.01)  # let the other engine's run interleave
@@ -926,6 +933,7 @@ async def test_run_agent_loop_parity_with_the_previous_loop(monkeypatch):
         "pr_number": 0,
         "branch_name": "",
         "merge_status": "",
+        "estimated_cost_microusd": 0,
     }
     assert _summarise(db.writes) == EXPECTED_WRITES
     assert {w[2]["run_id"] for w in db.writes if w[0] == "logs"} == {"r1"}

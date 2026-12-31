@@ -81,7 +81,7 @@ def test_disabled_by_default_nothing_is_enqueued(monkeypatch, enqueued):
 @pytest.mark.parametrize(
     "args, kwargs",
     [
-        ((), {"repository_id": REPO_ID, "run_id": "r"}),  # tasks.start_agent_task
+        ((), {"repository_id": REPO_ID, "run_id": "r"}),  # a retried run (all kwargs)
         (("run", "acme/widgets", ORG, "user", REPO_ID, 77), {}),  # main.py /start
     ],
 )
@@ -135,7 +135,7 @@ def test_a_broken_broker_never_breaks_the_run(monkeypatch, caplog):
 def test_the_check_task_goes_to_the_maintenance_queue():
     task = rag_tasks.ensure_repository_indexed_task
     assert task.name == "rag_tasks.ensure_repository_indexed_task"
-    assert task.queue == "maintenance"
+    assert task.queue == "rag_indexing"
 
 
 # --- ensure_repository_indexed -----------------------------------------------------------

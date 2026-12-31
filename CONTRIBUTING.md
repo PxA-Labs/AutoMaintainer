@@ -47,16 +47,15 @@ Report security vulnerabilities privately, as described in
    `uv sync` installs the `dev` dependency group by default: pytest and its
    plugins, and the exact `black` and `flake8` versions CI runs. The `server`
    extra adds uvicorn, Celery and OpenTelemetry, which the server and most
-   tests need. Two more extras are optional:
+   tests need. One more extra is optional:
 
    | Extra | Adds | Needed for |
    | --- | --- | --- |
    | `adk` | `google-adk`, `litellm` | The ADK Reviewer (`backend/automaintainer/_specialists/`) and its tests |
-   | `rag` | `google-genai` | Vertex AI embeddings for code retrieval and the retrieval tests |
 
-   To work on those parts, install everything:
+   To work on that part, install everything:
    ```bash
-   uv sync --extra server --extra adk --extra rag
+   uv sync --extra server --extra adk
    ```
    Run backend commands through `uv run` (for example `uv run pytest`), or
    activate `backend/.venv` yourself.
@@ -92,7 +91,7 @@ From `backend/`:
 uv run pytest                     # the full suite, as the CI test matrix runs it
 uv run pytest tests/redteam -v    # prompt-injection red-team fixtures only
 ```
-With the `adk` and `rag` extras installed (and ripgrep on `PATH`), run the
+With the `adk` extra installed (and ripgrep on `PATH`), run the
 tests that otherwise skip:
 ```bash
 uv run pytest tests/specialists tests/concurrency/test_concurrency_adk_reviewer.py tests/rag tests/redteam
@@ -131,17 +130,6 @@ npm test           # Vitest unit and component tests
 npm run build      # static export
 npm run test:e2e   # Playwright smoke tests; first run `npx playwright install chromium`
 ```
-
-### Terraform
-
-If you change `infra/terraform`, run the same checks as CI from that
-directory (Terraform 1.9 or later; CI uses 1.17.1):
-```bash
-terraform fmt -check -recursive
-terraform init -backend=false -input=false -lockfile=readonly
-terraform validate
-```
-These need no cloud credentials.
 
 ## 4. Managing backend dependencies
 
@@ -194,7 +182,7 @@ base is another branch. They run once the pull request is retargeted to
 | `ci-backend.yml` | Lint & Style Checks | `uv.lock` does not match `pyproject.toml`, `black --check` would reformat a file, or the blocking flake8 selection reports an error |
 | | Security & Vulnerability Scan | Bandit reports a medium or higher issue, or pip-audit finds a vulnerable locked package |
 | | SDK wheel (clean venv import) | The wheel ships anything but the `automaintainer` package, or importing it loads a server module or fails |
-| | Test with the adk and rag extras | A specialist, ADK Reviewer, retrieval or red-team test fails or skips |
+| | Test with the adk extra | A specialist, ADK Reviewer, retrieval or red-team test fails or skips |
 | | Test (Ubuntu and Windows, Python 3.11 and 3.12) | Any backend test fails |
 | `ci-db.yml` | Contract & RLS tests (PostgreSQL 16) | `supabase_schema.sql` is out of date, a migration fails or does not re-apply cleanly, the OpenAPI or dashboard contract changes, or an RLS test fails or skips |
 | `redteam.yml` | Prompt-injection red-team fixtures | A red-team fixture fails |
@@ -203,7 +191,6 @@ base is another branch. They run once the pull request is retargeted to
 | `compose-smoke.yml` | docker compose up | The Compose stack does not start or a run does not reach a terminal state |
 | `ci-frontend.yml` | `build-and-lint`, `e2e` | Dashboard lint, unit tests, build or Playwright smoke tests fail |
 | `docker-publish.yml` | `build-and-push-image` (no push on pull requests) | The Docker image does not build; runs when the Dockerfile or the lock files change |
-| `ci-terraform.yml` | fmt, validate | `terraform fmt` or `terraform validate` fails |
 | `secret-scanning.yml` | Gitleaks Secret Scanner | Gitleaks finds a secret in the history |
 | `codeql-analysis.yml` | Analyze | The analysis fails. Findings for Python and JavaScript/TypeScript appear as code-scanning alerts |
 | `security-audit.yml` | Python Bandit & Pip-Audit; Node NPM Audit | Bandit or pip-audit report an issue, or `npm audit` finds a critical vulnerability |
@@ -215,7 +202,7 @@ labels the pull request by size, and `auto-changelog.yml` runs when a pull
 request into `main` is merged (see [section 6](#6-pull-request-titles)).
 `scorecard.yml` runs on pushes to `main` and on a schedule.
 
-`deploy-gcp.yml`, `publish-sdk.yml`, `release.yml`, the image push in
+`publish-sdk.yml`, `release.yml`, the image push in
 `docker-publish.yml` and the live evaluation jobs run only on `main`, on tags
 or on manual dispatch, never on pull requests.
 
@@ -262,8 +249,8 @@ release notes. A title that does not follow the format still fails
 Examples:
 - `feat(engine): add a retriever factory to AutoMaintainerEngine`
 - `fix(webhooks): answer 401 to bad signatures`
-- `docs(readme): describe the Google Cloud deployment`
-- `ci(backend): run the adk and rag extra tests`
+- `docs(readme): describe the Docker Compose deployment`
+- `ci(backend): run the adk extra tests`
 
 ## 7. Contribution workflow
 
@@ -325,7 +312,6 @@ Name the branch after the change type:
   | Evaluation | [docs/EVALS.md](./docs/EVALS.md) |
   | Code retrieval | [docs/RAG.md](./docs/RAG.md) |
   | Metrics | [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md) |
-  | Google Cloud infrastructure | [infra/terraform/README.md](./infra/terraform/README.md) |
   | Design notes | [`docs/design/`](./docs/design) |
 
 - Update the documentation in the same pull request as the behaviour it

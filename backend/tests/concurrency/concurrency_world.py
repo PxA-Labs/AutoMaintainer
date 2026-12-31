@@ -28,7 +28,7 @@ import merge_policy
 import verification
 import workspace
 from automaintainer.config import ModelRouting
-from automaintainer.context import active_engine, current_engine
+from automaintainer.context import active_config, active_engine, current_engine
 from automaintainer.engine import AutoMaintainerEngine
 from events import AgentPhase, ErrorEvent, TelemetryEvent
 from test_engine import (  # noqa: F401  (re-exported for the suite)
@@ -40,6 +40,13 @@ from test_engine import (  # noqa: F401  (re-exported for the suite)
     _run_of,
     make_config,
 )
+
+
+def _keys():
+    """The Groq keys of the engine running in this context."""
+    config = active_config()
+    return [k.get_secret_value() for k in config.groq_api_keys] if config else None
+
 
 REPO = "o/r"
 REPOSITORY_ID = 42
@@ -101,7 +108,7 @@ async def sample(repo: str = REPO) -> dict:
         "merge_ceiling": merge_policy.deployment_ceiling(),
         "max_files": change_limits.default_limits().max_files,
         "verify": verification.verification_enabled(),
-        "keys": agents.get_all_groq_keys(),
+        "keys": _keys(),
     }
 
 

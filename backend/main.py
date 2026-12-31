@@ -16,7 +16,8 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from automaintainer._runtime import pause
 from github import Github, GithubException, UnknownObjectException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -42,6 +43,19 @@ from urllib.parse import urlsplit
 # Celery integration
 from celery_app import celery_app, redis_configured
 from tasks import run_agent_loop_task, cancel_run_task, cleanup_stale_runs
+
+# API process only (workers never import main): bound the Celery calls the
+# routes make (/start publishes, /status reads a result) so a hung Redis
+# fails them in seconds instead of holding a thread forever (#742). The
+# workers keep Celery's defaults for their long broker waits.
+_API_REDIS_TIMEOUT_SECONDS = 5
+celery_app.conf.broker_transport_options = {
+    **celery_app.conf.broker_transport_options,
+    "socket_timeout": _API_REDIS_TIMEOUT_SECONDS,
+    "socket_connect_timeout": _API_REDIS_TIMEOUT_SECONDS,
+}
+celery_app.conf.redis_socket_timeout = _API_REDIS_TIMEOUT_SECONDS
+celery_app.conf.redis_socket_connect_timeout = _API_REDIS_TIMEOUT_SECONDS
 from github_app import (
     SETUP_STATE_TTL_SECONDS,
     SetupStateError,
@@ -506,6 +520,21 @@ async def require_repo_write_access(
     return org_id
 
 
+def _stop_gitnexus(proc, timeout: float = 5.0) -> None:
+    """Stop the GitNexus child and reap it, killing it if it ignores SIGTERM."""
+    if proc.poll() is not None:
+        logger.warning("GitNexus had already exited with code %s", proc.returncode)
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        logger.warning("GitNexus did not stop within %ss; killing it", timeout)
+        proc.kill()
+        proc.wait()
+    logger.info("GitNexus server stopped")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global gitnexus_process
@@ -537,14 +566,13 @@ async def lifespan(app: FastAPI):
             if platform.system() == "Windows"
             else ["gitnexus", "serve"]
         )
-        gitnexus_process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        print("GitNexus server started on port 4747")
+        # stderr is inherited so GitNexus errors reach the service logs.
+        gitnexus_process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
+        logger.info("GitNexus server started on port 4747")
+    except FileNotFoundError:
+        logger.info("GitNexus is not installed; code-graph tools are disabled")
     except Exception as e:
-        print(f"Failed to start GitNexus: {e}")
+        logger.warning("Failed to start GitNexus: %s", e)
 
     # Check Supabase connection on startup
     from agents import supabase
@@ -573,8 +601,8 @@ async def lifespan(app: FastAPI):
     shutdown_observability()
 
     if gitnexus_process:
-        gitnexus_process.terminate()
-        print("GitNexus server stopped")
+        _stop_gitnexus(gitnexus_process)
+        gitnexus_process = None
 
 
 app = FastAPI(title="AutoMaintainer Backend", lifespan=lifespan)
@@ -651,7 +679,7 @@ async def _schedule_webhook_processing(
     The row is already persisted, so a failure to enqueue is logged rather
     than reported to GitHub: the periodic sweep processes pending rows.
     Without REDIS_URL there is no worker, so the event is processed in this
-    process after the response is sent, like tasks.start_agent_task does.
+    process after the response is sent.
     """
     if not redis_configured():
         background_tasks.add_task(_process_webhook_inline, sb, delivery_id)
@@ -799,6 +827,17 @@ async def start_agents(
     except Exception as e:
         raise internal_error(500, "Repository validation failed", e)
 
+    # A paused repository or organization starts no run. A read error is a
+    # 503: the run is not started on an unknown state.
+    try:
+        paused = await asyncio.to_thread(pause.pause_state, repository_id)
+    except Exception as e:
+        raise internal_error(503, "Pause state could not be read", e)
+    if paused:
+        return JSONResponse(
+            status_code=409, content={"detail": paused, "code": "RUN_PAUSED"}
+        )
+
     # Without a worker the task would wait in the broker indefinitely and the
     # run would stay "queued". Checked before the run row is created.
     # The body keeps FastAPI's `detail` (the dashboard shows it) and adds a
@@ -856,7 +895,8 @@ async def start_agents(
 
     # Queue the Celery task
     try:
-        task = run_agent_loop_task.apply_async(
+        task = await asyncio.to_thread(
+            run_agent_loop_task.apply_async,
             args=[
                 run_id,
                 req.repo_name,
@@ -934,11 +974,15 @@ async def get_run_status(run_id: str, org_id: str = Depends(get_org_id)):
     # If still queued/running, check Celery task status
     celery_task_id = run.get("celery_task_id")
     if celery_task_id and run["status"] in ("queued", "running"):
-        try:
+
+        def _celery_state():
             celery_result = celery_app.AsyncResult(celery_task_id)
-            run["celery_status"] = celery_result.status
-            run["celery_result"] = (
-                celery_result.result if celery_result.ready() else None
+            ready = celery_result.ready()
+            return celery_result.status, celery_result.result if ready else None
+
+        try:
+            run["celery_status"], run["celery_result"] = await asyncio.to_thread(
+                _celery_state
             )
         except Exception:
             pass
@@ -1283,6 +1327,83 @@ async def put_repository_merge_policy(
     else:  # Unchanged here (or by a concurrent identical request).
         last_change = await _latest_merge_policy_change(sb, repository_id, org_id)
     return _merge_policy_view(repository, user.get("role"), last_change)
+
+
+class PauseUpdate(BaseModel):
+    action: Literal["pause", "unpause", "freeze_merges", "unfreeze_merges"]
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+async def _set_pause(
+    user: dict, repository_id: Optional[int], payload: PauseUpdate
+) -> dict:
+    """Pause or unpause (or freeze or unfreeze merges), audited by the
+    set_pause_state function. Org owners and admins only."""
+    from agents import supabase as agents_supabase
+
+    sb = agents_supabase
+    if not sb:
+        raise HTTPException(status_code=503, detail="Database not configured")
+    # Checked before the lookup, so a non-admin learns nothing about ids.
+    if user.get("role") not in ADMIN_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Only organization owners and admins can pause runs",
+        )
+    org_id = user["org_id"]
+    if repository_id is not None:
+        await _org_repository(sb, repository_id, org_id)
+    action = payload.action
+    try:
+        result = await asyncio.to_thread(
+            lambda: sb.rpc(
+                "set_pause_state",
+                {
+                    "p_org_id": org_id,
+                    "p_repository_id": repository_id,
+                    "p_action": action,
+                    "p_reason": payload.reason,
+                    # The token's user, never a value from the request.
+                    "p_changed_by": user["user_id"],
+                },
+            ).execute()
+        )
+    except Exception as exc:
+        if getattr(exc, "code", None) == "P0002":
+            raise HTTPException(status_code=404, detail="Repository not found")
+        logger.exception("Could not change the pause state (%s)", action)
+        raise HTTPException(
+            status_code=500, detail="Could not change the pause state"
+        ) from None
+    logger.info(
+        "%s for repository %s in org %s by user %s",
+        action,
+        repository_id,
+        org_id,
+        user.get("user_id"),
+    )
+    state = getattr(result, "data", None)
+    # No data: it was already in that state, and nothing was written.
+    return {"changed": bool(state), "state": state}
+
+
+@app.put("/repositories/{repository_id}/pause")
+async def put_repository_pause(
+    repository_id: int,
+    payload: PauseUpdate,
+    user: dict = Depends(get_current_user),
+):
+    """Pause or unpause a repository's runs, or freeze or unfreeze its merges."""
+    return await _set_pause(user, repository_id, payload)
+
+
+@app.put("/organizations/pause")
+async def put_organization_pause(
+    payload: PauseUpdate, user: dict = Depends(get_current_user)
+):
+    """Pause or unpause every run of the caller's organization (taken from
+    the token), or freeze or unfreeze its merges."""
+    return await _set_pause(user, None, payload)
 
 
 @app.post("/stop")
@@ -2227,7 +2348,7 @@ async def _complete_app_setup(
         claim = verify_setup_state(state)
         # Single use: consumed before anything else is done with it, so a
         # replay (or a retry after a failure) needs a new install URL.
-        consume_setup_state(claim)
+        await asyncio.to_thread(consume_setup_state, claim)
     except SetupStateError as e:
         logger.warning(f"GitHub App setup callback with a bad state: {e}")
         # A replayed state reports "expired": either way the link can no
@@ -2694,7 +2815,7 @@ async def get_working_changes(
     return {"branch": branch, "changes": changes}
 
 
-def _search_files(repo_dir: Path, q: str) -> list:
+def _search_files(repo_dir: Path, q: str, limit: int = 100) -> list:
     ignored_dirs = _BROWSE_IGNORED | {".next"}
     results = []
     needle = q.lower()
@@ -2722,6 +2843,8 @@ def _search_files(repo_dir: Path, q: str) -> list:
                                     "snippet": line.strip()[:200],
                                 }
                             )
+                            if len(results) >= limit:
+                                return results
             except UnicodeDecodeError:
                 pass
             except Exception:
@@ -2747,7 +2870,7 @@ async def search_repo(
     except Exception as e:
         raise internal_error(500, "Search failed", e)
 
-    return {"query": q, "results": results[:100]}
+    return {"query": q, "results": results}
 
 
 def _read_text_file(target_path: Path) -> dict:
@@ -2815,27 +2938,20 @@ async def get_admin_metrics(
     if not sb:
         raise HTTPException(status_code=503, detail="Database not configured")
 
-    # Check if user is admin
-    try:
-        is_admin = await asyncio.to_thread(
-            lambda: sb.rpc("user_is_org_admin", {"org_uuid": org_id}).execute()
-        )
-        if not is_admin.data:
-            raise HTTPException(status_code=403, detail="Admin privileges required")
-    except Exception:
-        # Fallback: check via organization_members
-        result = await asyncio.to_thread(
-            lambda: sb.table("organization_members")
-            .select("role")
-            .eq("org_id", org_id)
-            .eq("user_id", user_id)
-            .limit(1)
-            .maybe_single()
-            .execute()
-        )
-        member = _row_or_none(result)
-        if not member or member.get("role") not in ADMIN_ROLES:
-            raise HTTPException(status_code=403, detail="Admin privileges required")
+    # The service role has no auth.uid(), so the user_is_org_admin RPC cannot
+    # answer this; read the caller's role directly.
+    result = await asyncio.to_thread(
+        lambda: sb.table("organization_members")
+        .select("role")
+        .eq("org_id", org_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .maybe_single()
+        .execute()
+    )
+    member = _row_or_none(result)
+    if not member or member.get("role") not in ADMIN_ROLES:
+        raise HTTPException(status_code=403, detail="Admin privileges required")
 
     # Fetch metrics from database views
     try:
@@ -2854,15 +2970,16 @@ async def get_admin_metrics(
             .execute()
         )
 
-        # Usage summary (last 30 days)
+        # Usage per day (last 30 days, today included)
+        days = [
+            (datetime.utcnow() - timedelta(days=i)).strftime("%Y-%m-%d")
+            for i in range(29, -1, -1)
+        ]
         usage_summary = await asyncio.to_thread(
-            lambda: sb.table("monthly_usage_summary")
+            lambda: sb.table("daily_usage_summary")
             .select("*")
             .eq("org_id", org_id)
-            .gte(
-                "month",
-                (datetime.utcnow().replace(day=1) - timedelta(days=30)).isoformat(),
-            )
+            .gte("day", days[0])
             .execute()
         )
 
@@ -2903,10 +3020,8 @@ async def get_admin_metrics(
 
         # Daily usage for last 30 days
         daily_usage = []
-        for i in range(30):
-            day = datetime.utcnow() - timedelta(days=i)
-            day_str = day.strftime("%Y-%m-%d")
-            day_data = [u for u in usage if u.get("month", "").startswith(day_str[:7])]
+        for day_str in days:
+            day_data = [u for u in usage if u.get("day") == day_str]
             day_tokens = sum(
                 u.get("total_quantity", 0)
                 for u in day_data
@@ -2916,7 +3031,6 @@ async def get_admin_metrics(
             daily_usage.append(
                 {"date": day_str, "tokens": day_tokens, "costCents": day_cost}
             )
-        daily_usage.reverse()
 
         # Plan distribution
         plan_dist = {}

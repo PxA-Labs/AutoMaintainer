@@ -57,9 +57,6 @@ class Query:
         self.one = True
         return self
 
-    # github_app's installation lookup still uses .single().
-    single = maybe_single
-
     def insert(self, row):
         # Written at execute(), as postgrest-py does: that is where a
         # constraint violation is raised.

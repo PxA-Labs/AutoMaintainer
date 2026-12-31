@@ -22,8 +22,7 @@ from github_app import configure_process_environment
 configure_process_environment()
 
 # Each prefork worker process sets up OpenTelemetry after the fork (traces,
-# metrics and, with OTEL_CLOUD_MONITORING_ENABLED, the Cloud Monitoring
-# reader and the celery_worker_heartbeat gauge) and flushes it on exit. The
+# metrics and the celery_worker_heartbeat gauge) and flushes it on exit. The
 # signals only fire in worker child processes, so the API, which also
 # imports this module, is unaffected.
 from observability import install_celery_worker_hooks
@@ -84,10 +83,8 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 def redis_configured() -> bool:
     """
     True only when a real REDIS_URL was provided via the environment.
-    Used by start_agent_task/cancel_agent_task in tasks.py to decide
-    between queuing through Celery and running inline -- the
-    "zero-overhead fallback for local single-process development"
-    acceptance criterion. We deliberately don't default this to the
+    Used to decide between queuing through Celery and running inline
+    (local single-process development). We deliberately don't default this to the
     localhost fallback URL above: an unset REDIS_URL should mean
     "no broker configured", not "assume localhost is running".
     """
@@ -143,6 +140,8 @@ celery_app.conf.update(
     task_queues=(
         Queue("agent_runs", routing_key="agent_runs"),
         Queue("maintenance", routing_key="maintenance"),
+        # RAG indexing is long (clone + embeddings): kept off maintenance (#743).
+        Queue("rag_indexing", routing_key="rag_indexing"),
         Queue("github_sync", routing_key="github_sync"),
         Queue("default", routing_key="default"),
     ),
@@ -163,6 +162,8 @@ celery_app.conf.update(
         "cleanup-stale-runs": {
             "task": "tasks.cleanup_stale_runs",
             "schedule": crontab(minute="*/5"),  # Every 5 minutes
+            # Drop a copy not started before the next one is due.
+            "options": {"expires": 240},
         },
         "sync-repositories": {
             "task": "tasks.sync_repositories",
@@ -174,6 +175,7 @@ celery_app.conf.update(
         "process-webhook-events": {
             "task": "webhook_processor.process_webhook_events",
             "schedule": crontab(minute="*/5"),
+            "options": {"expires": 240},
         },
     },
     # Monitoring

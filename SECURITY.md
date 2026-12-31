@@ -15,7 +15,7 @@ image built from it).
 | `automaintainer` Python SDK: any earlier `sdk-v*` release | No |
 
 The application and the Python SDK have separate version lines. The
-application is tagged `v*.*.*` (`release.yml`, `deploy-gcp.yml`). The SDK
+application is tagged `v*.*.*` (`release.yml`). The SDK
 wheel built from `backend/` takes its version from
 `automaintainer.__version__` (currently `0.1.0`) and is released from an
 `sdk-v<version>` tag by `publish-sdk.yml`, which refuses a tag that does not
@@ -76,9 +76,9 @@ does not describe are welcome.
 - `VERIFY_ALLOW_LOCAL=true` runs the target repository's tests on the worker
   host, where they can read the worker's secrets.
 - With code retrieval indexing on (`RAG_INDEXING_ENABLED`), the target
-  repository's code is sent to Vertex AI. With retrieval on
-  (`RAG_RETRIEVAL_ENABLED`), the query, which is the issue text, is sent to
-  the same embedder (see
+  repository's code is stored in Supabase (`code_chunks`). With retrieval on
+  (`RAG_RETRIEVAL_ENABLED`), retrieved chunks are added to prompts and so
+  reach the LLM provider. Embedding itself is offline (see
   [docs/RAG.md](./docs/RAG.md#data-egress)).
 - The evaluation harnesses run model-written code in a local `pytest` process
   without a sandbox (see [docs/EVALS.md](./docs/EVALS.md#limitations)).
@@ -163,18 +163,12 @@ the details.
 
 **Verification of untrusted code**
 - The target repository's tests are untrusted code. They run through a
-  sandbox backend named by `SANDBOX_BACKEND`. Two backends ship: Docker
-  (`backend/automaintainer/runners/docker_sandbox.py`) and Cloud Run Jobs
-  (`backend/automaintainer/runners/cloud_run_job_sandbox.py`).
+  sandbox backend named by `SANDBOX_BACKEND`. One backend ships: Docker
+  (`backend/automaintainer/runners/docker_sandbox.py`).
 - Without a sandbox backend, verification refuses to run the tests on the
   API or worker host in every environment, production included, unless
   `VERIFY_ALLOW_LOCAL=true`. It reports an error instead, so `ci` does not
-  merge. The Terraform configuration does not let `app_env` set
-  `VERIFY_ALLOW_LOCAL`, and it selects the Cloud Run Jobs backend on the
-  Google Cloud worker.
-- The Cloud Run Jobs sandbox runs as a service account with no roles, in a
-  network with no route to the worker, Redis or the internet, and exchanges
-  data with the worker only through short-lived signed URLs for that run.
+  merge.
 
 **Workspace and IDE**
 - Repository names and file paths are validated, and paths that resolve
@@ -186,24 +180,6 @@ the details.
   `TERMINAL_ADMIN_USER_IDS` (empty means nobody), checks the WebSocket origin,
   and gives the shell an allowlisted environment without server secrets. It is
   **not** a sandbox.
-
-**Google Cloud deployment** (`infra/terraform`, opt-in)
-- The deploy workflow authenticates through Workload Identity Federation,
-  with no stored key. Google accepts the GitHub token only for this
-  repository (its name, numeric repository id and owner id), the `production`
-  environment, and the ref `refs/heads/main` or a `v*` tag. The deployer
-  service account has no direct access to secrets and cannot change IAM.
-  It can act as the API and worker service accounts and set the worker VM's
-  metadata, so it can deploy code that runs as accounts that read secrets
-  (`infra/terraform/iam.tf`).
-- Secrets live in Secret Manager. Terraform creates the secret containers
-  only, never a version, so no secret value is stored in the Terraform state.
-  Each service account can read only the secrets it uses.
-- Redis requires a password by default (`redis_auth_enabled`). The broker
-  URL with the password is the version of the `redis-url` secret, which the
-  owner adds; the worker refuses a URL without a password.
-- `app_env` refuses `AUTH_DEV_BYPASS`, `ENABLE_TERMINAL`,
-  `VERIFY_ALLOW_LOCAL`, `ENVIRONMENT`, `REDIS_URL` and `PORT`.
 
 **Supply chain and CI**
 - Gitleaks scans the full history on every push and pull request to `main`.
@@ -219,23 +195,11 @@ the details.
 
 These gaps are tracked in the security and safe-pipeline epics
 ([#420](https://github.com/PxA-Labs/AutoMaintainer/issues/420),
-[#411](https://github.com/PxA-Labs/AutoMaintainer/issues/411)) and in the
-Google Cloud deployment issue
-([#527](https://github.com/PxA-Labs/AutoMaintainer/issues/527)):
+[#411](https://github.com/PxA-Labs/AutoMaintainer/issues/411)):
 
-- Outside Google Cloud, no sandbox backend is configured by default. Until
-  an operator sets `SANDBOX_BACKEND`, verification reports an error and
-  `MERGE_POLICY=ci` does not merge. The Google Cloud worker always uses the
-  Cloud Run Jobs sandbox, and verification reports an error there until
-  `sandbox_image` points at an image with `python3`.
-- The Cloud Run Jobs sandbox can still reach Google APIs through Private
-  Google Access, so a test could upload the repository it was given. Only
-  VPC Service Controls would close this (see
-  [docs/VERIFICATION.md](./docs/VERIFICATION.md#cloud-run-jobs-sandbox-backend)).
-  The backend has not yet been smoke-tested against a live project.
-- On Google Cloud, the worker container uses the host network and can reach
-  the metadata server, so untrusted code must never run on the worker
-  itself.
+- No sandbox backend is configured by default. Until an operator sets
+  `SANDBOX_BACKEND`, verification reports an error and `MERGE_POLICY=ci`
+  does not merge.
 - The terminal shell, the agent worker and the API share one OS user, so the
   terminal has no isolation between tenants.
 - A webhook row left in `processing` by a crashed worker is not requeued

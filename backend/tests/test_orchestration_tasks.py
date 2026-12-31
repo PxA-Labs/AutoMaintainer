@@ -11,6 +11,7 @@ exercises the "fresh loop per delivery" path a Celery worker takes.
 """
 
 import os
+from datetime import datetime, timedelta, timezone
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -189,6 +190,41 @@ def test_transient_error_before_side_effects_is_retried(fake_run, monkeypatch):
     assert fake_run.updates == []
 
 
+def test_transient_retries_are_counted_apart_from_lock_waits(fake_run, monkeypatch):
+    err = redis.exceptions.ConnectionError("connection refused")
+
+    def boom(*a, **k):
+        raise err
+
+    monkeypatch.setattr(tasks, "acquire_repo_lock", boom)
+
+    # After 3 lock waits, a first transient error still retries.
+    task = FakeTask(retries=3)
+    with pytest.raises(_Retry):
+        tasks._execute_agent_run(task, **RUN_KWARGS)
+    call = task.retry_calls[0]
+    assert call["max_retries"] > task.request.retries
+    assert call["args"] == ()
+    assert call["kwargs"] == {
+        **RUN_KWARGS,
+        "target_issue_number": None,
+        "mode": "autonomous",
+        "trigger_login": None,
+        "trigger_source": None,
+        "trigger_github_id": None,
+        "transient_retries": 1,
+    }
+
+    # Once the transient retries run out, the run is marked failed.
+    task = FakeTask(retries=4)
+    with pytest.raises(redis.exceptions.ConnectionError):
+        tasks._execute_agent_run(
+            task, **RUN_KWARGS, transient_retries=tasks.TRANSIENT_MAX_RETRIES
+        )
+    assert task.retry_calls == []
+    assert fake_run.statuses["run-1"] == "failed"
+
+
 # --- redelivery idempotency ---------------------------------------------------
 
 
@@ -283,21 +319,6 @@ def test_installation_id_passed_when_supported(fake_run):
     assert fake_run.agent_calls[0]["github_installation_id"] == 99
 
 
-def test_installation_id_dropped_for_legacy_signature(fake_run, monkeypatch):
-    calls = []
-
-    async def legacy_loop(repo_name, target_issue=None, run_id=None):
-        calls.append(run_id)
-        return {"status": "completed"}
-
-    monkeypatch.setattr(tasks, "run_agent_loop", legacy_loop)
-
-    result = tasks._execute_agent_run(FakeTask(), **RUN_KWARGS)
-
-    assert result["status"] == "completed"
-    assert calls == ["run-1"]
-
-
 # --- cleanup_stale_runs -------------------------------------------------------
 
 
@@ -362,6 +383,32 @@ def test_cleanup_skips_runs_with_live_heartbeat(cleanup_env):
     assert cleanup_env.statuses["dead-run"] == "failed"
     # The live run keeps its lock.
     assert cleanup_env.redis.store.get(redis_locks._lock_key(1)) == "live-run"
+
+
+def test_cleanup_leaves_runs_still_waiting_in_the_queue(monkeypatch, fake_run):
+    # No queued run has a heartbeat; only one queued too long is stale (#716).
+    now = datetime.now(timezone.utc)
+    rows = [
+        {
+            "id": "waiting",
+            "org_id": "o",
+            "status": "queued",
+            "queued_at": (now - timedelta(minutes=15)).isoformat(),
+        },
+        {
+            "id": "abandoned",
+            "org_id": "o",
+            "status": "queued",
+            "queued_at": (now - timedelta(hours=3)).isoformat(),
+        },
+    ]
+    sb = MagicMock()
+    sb.table.side_effect = lambda name: _Query(rows)
+    monkeypatch.setattr(tasks, "get_supabase", lambda: sb)
+    monkeypatch.setattr(tasks, "is_heartbeat_alive", lambda rid: False)
+
+    assert _call_cleanup()["run_ids"] == ["abandoned"]
+    assert "waiting" not in fake_run.statuses
 
 
 def test_cleanup_revokes_task_and_releases_lock(cleanup_env):

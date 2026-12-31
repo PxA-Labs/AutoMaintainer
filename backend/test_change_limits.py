@@ -76,6 +76,14 @@ def test_count_line_changes_matches_a_unified_diff():
         "poetry.lock",
         "yarn.lock",
         "web/pnpm-lock.yaml",
+        "requirements.txt",
+        "requirements-dev.txt",
+        "Pipfile",
+        "go.mod",
+        "svc/go.sum",
+        "Cargo.toml",
+        "Gemfile",
+        "composer.json",
         ".env",
         "config/.env.production",
         "certs/server.pem",
@@ -216,6 +224,7 @@ def test_default_denylist_leaves_similar_names_alone(path):
         ("a/x/y/b.py", "a/**/b.py", True),
         ("a/x/y/b.py", "a/**", True),
         ("b/x.py", "a/**", False),
+        ("vendor/lib.py", "vendor/", True),  # a trailing "/" is "/**"
         ("a/b.py", "/a/b.py", True),  # a leading "/" is the repository root
         ("ab.py", "a?.py", True),
         ("a/b.py", "a?b.py", False),  # "?" does not match "/"
@@ -301,6 +310,58 @@ def test_allow_cannot_exempt_the_automaintainer_config():
     assert _violations([FileChange("Dockerfile", 1)], limits) == []
 
 
+HARDLINE_PATHS = [
+    ".github/workflows/ci.yml",
+    ".github/actions/setup/action.yml",
+    "CODEOWNERS",
+    ".github/CODEOWNERS",
+    "docs/CODEOWNERS",
+    ".github/release.yml",
+    ".github/release-drafter.yml",
+    ".env",
+    "config/.env.production",
+    "certs/server.pem",
+    "id_rsa.key",
+]
+
+
+@pytest.mark.parametrize("path", HARDLINE_PATHS)
+def test_allow_cannot_exempt_a_hardline_path(path):
+    limits = cl.limits_from_config(f"change_limits:\n  allow: ['**', '{path}']\n")
+    matched = cl.denied_by(path, limits)
+    assert matched is not None
+    assert matched in cl.HARDLINE
+    assert cl.is_hardline(path) == matched
+    assert _violations([FileChange(path, 1)], limits)
+
+
+@pytest.mark.parametrize("path", HARDLINE_PATHS)
+def test_hardline_survives_a_replaced_denylist(monkeypatch, path):
+    assert cl.denied_by(path, ChangeLimits(deny=())) is not None
+    monkeypatch.setenv("CHANGE_LIMIT_DENYLIST", "secrets/**")
+    assert cl.denied_by(path, cl.default_limits()) is not None
+
+
+def test_hardline_violation_says_allow_cannot_exempt_it():
+    limits = cl.limits_from_config("change_limits:\n  allow: ['**']\n")
+    (found,) = _violations([FileChange(".github/workflows/ci.yml", 1)], limits)
+    assert "matches the protected path pattern" in found
+    assert "It is a hardline path: change_limits.allow cannot exempt it." in found
+
+
+def test_rename_away_from_a_hardline_path_is_flagged_even_when_allowed():
+    limits = cl.limits_from_config("change_limits:\n  allow: ['**']\n")
+    found = _violations(
+        [FileChange("ci.yml.bak", 0, 0, previous_path=".github/workflows/ci.yml")],
+        limits,
+    )
+    assert len(found) == 1 and ".github/workflows/ci.yml" in found[0]
+
+
+def test_config_file_is_hardline():
+    assert cl.CONFIG_FILE in cl.HARDLINE
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -356,3 +417,122 @@ def test_pr_section_lists_violations_and_is_replaced_in_place():
     assert "- three" in second and "- one" not in second
     assert cl.upsert_pr_section(second, cl.render_pr_section(["three"])) == second
     assert cl.upsert_pr_section(None, first) == first
+
+
+# --- Test files are held for a human (#685) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "test_x.py",
+        "a/b/test_x.py",
+        "x_test.py",
+        "conftest.py",
+        "pkg/conftest.py",
+        "tests/x.py",
+        "tests/data/fixture.json",
+        "pkg/tests/x.py",
+        "__tests__/a.js",
+        "src/__tests__/a.js",
+        "web/a.test.ts",
+        "a.spec.js",
+        "web/a.test.tsx",
+        "a.spec.jsx",
+        "a.test.mjs",
+        "a.spec.cts",
+        "test/x.js",
+        "pkg/test/helper.go",
+        "x_test.go",
+        "pkg/x_test.go",
+        "spec/models/user_spec.rb",
+        "spec/spec_helper.rb",
+        "rails_helper.rb",
+        "a.test.cjs",
+        "app/src/test/java/FooTest.java",
+        "spec/support/helpers.rb",
+        "spec/factories/user.rb",
+        "web/__snapshots__/a.test.tsx.snap",
+        "a.snap",
+        "polls/tests.py",
+        "pkg/testdata/input.json",
+    ],
+)
+def test_is_test_file(path):
+    assert cl.is_test_file(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "latest.py",
+        "attest_x.py",
+        "contest.py",
+        "testing/utils.py",
+        "src/testutils.py",
+        "a.test.py",
+        "app.py",
+        "latest.go",
+        "contest.tsx",
+        "testing/utils.ts",
+        "attest/x.go",
+        "test.go",
+        "src/testdata.ts",
+        "spec/openapi.yaml",
+        "spec/api/openapi.yaml",
+        "snapshot.py",
+        "attests.py",
+        "src/testdata.go",
+    ],
+)
+def test_is_not_test_file(path):
+    assert not cl.is_test_file(path)
+
+
+def test_new_test_file_is_allowed():
+    assert cl.held_test_file_violations("tests/test_x.py", None, "assert 1") == []
+
+
+def test_existing_empty_test_file_is_held():
+    (found,) = cl.held_test_file_violations("tests/test_x.py", "", "assert 1")
+    assert "existing test file" in found
+
+
+def test_unchanged_or_non_test_file_has_no_violation():
+    assert cl.held_test_file_violations("tests/test_x.py", "a\n", "a\n") == []
+    assert cl.held_test_file_violations("app.py", "a\n", "b\n") == []
+
+
+def test_modified_test_file_is_held():
+    (found,) = cl.held_test_file_violations("tests/test_x.py", "x = 1\n", "x = 2\n")
+    assert "tests/test_x.py" in found
+    assert "existing test file" in found
+    assert "assertion" not in found
+
+
+def test_deleted_test_file_is_held():
+    (found,) = cl.held_test_file_violations(
+        "tests/test_x.py", "assert a\nassert b\n", ""
+    )
+    assert "It removes 2 assertion lines." in found
+
+
+@pytest.mark.parametrize(
+    "old, new, counted",
+    [
+        ("assert x\ny = 1\n", "y = 1\n", 1),
+        ("self.assertEqual(a, b)\n", "pass\n", 1),
+        ("  expect(a).toBe(1)\n", "", 1),
+        ("assert x\n", "assert y\n", None),  # replaced, not removed
+        ("assert x\n", "assert x\nassert y\n", None),  # added
+        ("assertion_text = 1\n", "pass\n", None),
+        ("x = expected(1)\n", "pass\n", None),
+        ("# assert in a comment\n", "pass\n", None),
+    ],
+)
+def test_assertion_removal_count(old, new, counted):
+    (found,) = cl.held_test_file_violations("tests/test_x.py", old, new)
+    if counted is None:
+        assert "assertion" not in found
+    else:
+        assert f"It removes {counted} assertion line" in found

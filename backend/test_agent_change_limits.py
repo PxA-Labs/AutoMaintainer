@@ -178,6 +178,31 @@ async def test_over_limit_change_is_a_draft_for_a_human_under_every_policy(
     assert checkpoint["change_limit_violations"]
 
 
+async def test_over_limit_change_without_draft_support_opens_a_held_pr(
+    world, monkeypatch
+):
+    # #728: GitHub refuses draft PRs on some plans with a 422.
+    monkeypatch.setenv("MERGE_POLICY", "auto")
+    monkeypatch.setenv("CHANGE_LIMIT_MAX_LINES", "1")
+    create_pull = world.repo.create_pull
+
+    def no_drafts(*a, draft=False, **k):
+        if draft:
+            raise GithubException(
+                422, {"message": "Draft pull requests are not supported"}
+            )
+        return create_pull(*a, **k)
+
+    monkeypatch.setattr(world.repo, "create_pull", no_drafts)
+
+    result = await _run()
+
+    (pr,) = world.repo.pulls
+    assert [label.name for label in pr.labels] == [change_limits.NEEDS_HUMAN_LABEL]
+    assert pr.merged is False and world.repo.merges == 0
+    assert result["merge_status"] == "awaiting_human_review"
+
+
 @pytest.mark.parametrize("policy", ["human", "ci", "auto"])
 async def test_conftest_change_is_never_committed_by_default(
     world, monkeypatch, policy
@@ -216,6 +241,39 @@ async def test_conftest_change_is_never_committed_by_default(
     again = await _run()
     assert again["error_code"] == "PROTECTED_PATH"
     assert world.repo.commits == [] and world.repo.pulls == []
+
+
+@pytest.mark.parametrize("path", ["tests/test_x.py", "web/a.test.tsx"])
+@pytest.mark.parametrize("base", ["x = 1\n", ""])
+async def test_existing_test_file_change_is_a_draft_for_a_human_under_auto(
+    world, monkeypatch, base, path
+):
+    """#685: changing an existing test is held, never merged, and committed."""
+    monkeypatch.setenv("MERGE_POLICY", "auto")
+    world.repo.files[("main", path)] = base
+    target = f"Make {path}:1-1 set x to 2."
+
+    async def llm(system, user):
+        role = _role(system)
+        return {
+            "Architect": target,
+            "Visionary": target,
+            "Product Manager": APPROVE,
+            "Implementer": CODE,
+            "Maintainer": APPROVE,
+        }[role]
+
+    monkeypatch.setattr(agents, "run_llm_with_tools", llm)
+
+    result = await _run()
+
+    (pr,) = world.repo.pulls
+    assert pr.draft is True and pr.merged is False
+    assert [label.name for label in pr.labels] == [change_limits.NEEDS_HUMAN_LABEL]
+    assert pr.body.count(change_limits.SECTION_START) == 1
+    assert world.repo.merges == 0
+    assert result["merge_status"] == "awaiting_human_review"
+    assert world.db.runs[RUN_ID]["checkpoint"]["change_limit_violations"]
 
 
 async def test_denied_path_in_a_later_iteration_holds_the_pr_uncommitted(
@@ -467,7 +525,7 @@ def test_limits_and_base_content_are_read_from_the_base_branch():
         }
     )
 
-    found = agents._change_limit_violations(repo, "main", "app.py", "a\nB\nc\nd\n")
+    found = agents._evaluate_change_limits(repo, "main", "app.py", "a\nB\nc\nd\n")[0]
 
     assert found == ["4 lines changed, above the limit of 3."]
     assert {ref for _, ref in repo.refs} == {"main"}
@@ -475,7 +533,7 @@ def test_limits_and_base_content_are_read_from_the_base_branch():
 
 def test_invalid_base_config_fails_closed():
     repo = _Contents({("main", ".automaintainer.yml"): "change_limits: 5\n"})
-    found = agents._change_limit_violations(repo, "main", "app.py", "x", "")
+    found = agents._evaluate_change_limits(repo, "main", "app.py", "x", "")[0]
     assert found == [
         "Invalid change limits on the base branch: change_limits must be a mapping."
     ]
@@ -483,11 +541,22 @@ def test_invalid_base_config_fails_closed():
 
 def test_unreadable_base_fails_closed():
     repo = _Contents({}, error=GithubException(500, {"message": "boom"}, None))
-    found = agents._change_limit_violations(repo, "main", "app.py", "x", "")
+    found = agents._evaluate_change_limits(repo, "main", "app.py", "x", "")[0]
     assert len(found) == 1 and "could not be evaluated" in found[0]
 
 
 # --- #488: whether the path may be committed at all ------------------------------
+
+
+def test_evaluate_holds_an_existing_test_file_but_commits_it():
+    repo = _Contents({("main", "tests/test_x.py"): "x = 1\n"})
+    violations, may_commit = agents._evaluate_change_limits(
+        repo, "main", "tests/test_x.py", "x = 2\n"
+    )
+    assert len(violations) == 1 and "existing test file" in violations[0]
+    assert may_commit is True
+    absent = agents._evaluate_change_limits(repo, "main", "tests/test_y.py", "x = 2\n")
+    assert absent == ([], True)
 
 
 @pytest.mark.parametrize(
@@ -497,6 +566,19 @@ def test_unreadable_base_fails_closed():
 def test_may_commit_follows_the_denylist(path, may_commit):
     repo = _Contents({})
     assert agents._evaluate_change_limits(repo, "main", path, "x", "")[1] is may_commit
+
+
+def test_allowed_hardline_path_may_not_be_committed():
+    repo = _Contents(
+        {
+            (
+                "main",
+                ".automaintainer.yml",
+            ): "change_limits:\n  allow: ['.github/workflows/**', '.env*']\n"
+        }
+    )
+    for path in (".github/workflows/ci.yml", ".env"):
+        assert agents._evaluate_change_limits(repo, "main", path, "x", "")[1] is False
 
 
 def test_repository_denylist_entry_is_not_committed():
@@ -580,3 +662,68 @@ def test_unreadable_base_file_with_a_known_denylist(path, may_commit):
     violations, found = agents._evaluate_change_limits(repo, "main", path, "x", None)
     assert len(violations) == 1 and "could not be evaluated" in violations[0]
     assert found is may_commit
+
+
+# --- Hardline paths and the write guard (#677) -----------------------------------
+
+
+async def test_implementer_refuses_an_allowed_workflow_change(world):
+    """The extractor never targets a dot-directory, so the path is forced into
+    state (as a tampered checkpoint could): the base config's allow entry must
+    not let the workflow reach the run branch."""
+    world.repo.files[("main", ".automaintainer.yml")] = (
+        "change_limits:\n  allow: ['.github/workflows/**']\n"
+    )
+    world.repo.files[("main", ".github/workflows/ci.yml")] = "x = 1\n"
+    state = {
+        "repo_name": "o/r",
+        "idea": "Update the workflow.",
+        "issue_number": 1,
+        "iteration": 0,
+        "review": "",
+        "branch_name": "",
+        "pr_number": 0,
+        "target_file_path": ".github/workflows/ci.yml",
+    }
+
+    with pytest.raises(agents.PipelineAbortError) as raised:
+        await agents.implementer_node(state)
+
+    assert raised.value.error_code == "PROTECTED_PATH"
+    assert world.repo.commits == [] and world.repo.pulls == []
+    assert list(world.repo.branches) == ["main"]
+
+
+def test_commit_helper_refuses_a_hardline_path():
+    repo = MagicMock()
+    with pytest.raises(agents.PipelineAbortError) as caught:
+        agents._commit_file_if_changed(
+            repo, ".github/workflows/x.yml", "x", "msg", "run-branch"
+        )
+    assert caught.value.error_code == "HARDLINE_ACTION"
+    repo.create_file.assert_not_called()
+    repo.update_file.assert_not_called()
+
+
+async def test_every_write_goes_through_the_guard(world, monkeypatch):
+    from automaintainer._runtime import github_guard
+
+    seen = []
+    real = github_guard.check_write
+
+    def spy(action, **kwargs):
+        seen.append(action)
+        return real(action, **kwargs)
+
+    monkeypatch.setattr(github_guard, "check_write", spy)
+
+    await _run()
+
+    for action in (
+        github_guard.CREATE_BRANCH,
+        github_guard.COMMIT_FILE,
+        github_guard.CREATE_PULL,
+        github_guard.CREATE_STATUS,
+        github_guard.COMMENT,
+    ):
+        assert action in seen

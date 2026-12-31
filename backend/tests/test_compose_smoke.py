@@ -280,7 +280,7 @@ def test_run_goes_from_queued_to_failed_without_credentials(smoke_env, fake_db):
 
 def test_override_confines_dev_bypass_to_development_and_skips_env_file():
     services = _override()["services"]
-    for name in ("api", "worker", "beat"):
+    for name in ("api", "worker", "maintenance-worker", "beat"):
         svc = services[name]
         env = svc["environment"]
         assert env["AUTH_DEV_BYPASS"] == "true"

@@ -238,11 +238,11 @@ jobs:
         EOF
 
   test-extras:
-    # #532: the ADK reviewer (adk extra) and retrieval (rag extra) tests skip
-    # in the matrix below, which installs only the server extra. This job
-    # installs both from the lock and runs those tests. They use fakes for
+    # #532: the ADK reviewer tests (adk extra) skip in the matrix below,
+    # which installs only the server extra. This job installs it from the
+    # lock and runs those tests, with the rag and red-team ones. They use fakes for
     # the model, embeddings, GitHub and Supabase: no provider is called.
-    name: Test with the adk and rag extras
+    name: Test with the adk extra
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -278,9 +278,9 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends ripgrep
 
-    - name: Install dependencies from uv.lock (server, adk, rag)
+    - name: Install dependencies from uv.lock (server, adk)
       run: |
-        uv sync --frozen --extra server --extra adk --extra rag --group dev
+        uv sync --frozen --extra server --extra adk --group dev
 
     - name: Run the specialist, ADK reviewer, rag and red-team tests
       run: |

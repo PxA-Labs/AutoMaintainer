@@ -204,6 +204,19 @@ describe("WebIDE", () => {
     ]);
   });
 
+  it("stages the delete of a file that was never opened (#725)", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<WebIDE repoUrl="octo/a" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete README.md" }));
+    const del = pending.find((p) => p.init?.method === "DELETE");
+    expect(del).toBeDefined();
+    pending.splice(pending.indexOf(del!), 1);
+    await act(async () => del!.resolve(new Response(JSON.stringify({ status: "deleted" }))));
+
+    fireEvent.click(await screen.findByRole("button", { name: /^propose changes$/i }));
+    expect((await screen.findByRole("dialog")).textContent).toContain("README.md");
+  });
+
   it("reports unsaved edits to the parent", async () => {
     const onDirtyChange = vi.fn();
     render(<WebIDE repoUrl="octo/a" onDirtyChange={onDirtyChange} />);

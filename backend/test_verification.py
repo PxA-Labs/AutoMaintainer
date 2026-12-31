@@ -96,6 +96,14 @@ def test_detects_npm_test_but_not_the_npm_init_placeholder(tmp_path):
     assert verification.detect_test_plan(placeholder) is None
 
 
+def test_js_tests_dir_is_not_pytest(tmp_path):
+    repo = _write(
+        tmp_path,
+        {"package.json": '{"scripts": {"test": "jest"}}', "tests/a.test.js": ""},
+    )
+    assert verification.detect_test_plan(repo).source == "npm"
+
+
 def test_no_tests_detected(tmp_path):
     _write(tmp_path, {"README.md": "hi", "pyproject.toml": "[project]\nname='x'\n"})
     assert verification.detect_test_plan(tmp_path) is None
@@ -499,7 +507,7 @@ async def test_verify_and_report_publishes_status_body_and_event(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_status_post_failure_aborts_only_under_ci(monkeypatch):
+async def test_status_post_failure_aborts_only_under_ci_and_auto(monkeypatch):
     repo, _, _ = _gh_repo(post_status_error=RuntimeError("403"))
     monkeypatch.setattr(
         verification,
@@ -510,10 +518,15 @@ async def test_status_post_failure_aborts_only_under_ci(monkeypatch):
     log = await agents._verify_and_report(repo, 7, "fix-branch", "calc.py")
     assert "passed" in log["msg"]
 
-    monkeypatch.setenv("MERGE_POLICY", "ci")
-    with pytest.raises(agents.PipelineAbortError) as exc:
-        await agents._verify_and_report(repo, 7, "fix-branch", "calc.py")
-    assert exc.value.error_code == "VERIFICATION_STATUS_FAILED"
+    monkeypatch.setenv("MERGE_POLICY", "human")
+    log = await agents._verify_and_report(repo, 7, "fix-branch", "calc.py")
+    assert "passed" in log["msg"]
+
+    for policy in ("ci", "auto"):
+        monkeypatch.setenv("MERGE_POLICY", policy)
+        with pytest.raises(agents.PipelineAbortError) as exc:
+            await agents._verify_and_report(repo, 7, "fix-branch", "calc.py")
+        assert exc.value.error_code == "VERIFICATION_STATUS_FAILED"
 
 
 def _maintainer_setup(monkeypatch, statuses):
@@ -609,7 +622,7 @@ async def test_ci_policy_does_not_merge_without_a_verification_status(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_unresolved_head_aborts_under_ci_instead_of_skipping_the_status(
+async def test_unresolved_head_aborts_under_ci_and_auto_instead_of_skipping_the_status(
     monkeypatch,
 ):
     repo, _, commit = _gh_repo()
@@ -624,10 +637,11 @@ async def test_unresolved_head_aborts_under_ci_instead_of_skipping_the_status(
     assert "error" in log["msg"]
     commit.create_status.assert_not_called()
 
-    monkeypatch.setenv("MERGE_POLICY", "ci")
-    with pytest.raises(agents.PipelineAbortError) as exc:
-        await agents._verify_and_report(repo, 7, "fix-branch", "calc.py")
-    assert exc.value.error_code == "VERIFICATION_STATUS_FAILED"
+    for policy in ("ci", "auto"):
+        monkeypatch.setenv("MERGE_POLICY", policy)
+        with pytest.raises(agents.PipelineAbortError) as exc:
+            await agents._verify_and_report(repo, 7, "fix-branch", "calc.py")
+        assert exc.value.error_code == "VERIFICATION_STATUS_FAILED"
 
 
 @pytest.mark.asyncio

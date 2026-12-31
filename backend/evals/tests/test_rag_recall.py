@@ -84,18 +84,3 @@ def test_the_cli_is_deterministic(tmp_path):
         == 0
     )
     assert a.read_text(encoding="utf-8") == b.read_text(encoding="utf-8")
-
-
-def test_vertex_embedder_is_opt_in_and_built_only_when_asked(monkeypatch):
-    built = []
-
-    class Fake(HashingEmbedder):
-        def __init__(self):
-            built.append(True)
-            super().__init__()
-
-    monkeypatch.setattr(rag_recall, "VertexEmbedder", Fake)
-    assert rag_recall.make_embedder("hashing").__class__ is HashingEmbedder
-    assert built == []
-    assert isinstance(rag_recall.make_embedder("vertex"), Fake)
-    assert built == [True]

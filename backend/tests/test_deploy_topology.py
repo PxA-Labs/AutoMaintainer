@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-APP_SERVICES = ("api", "worker", "beat")
+APP_SERVICES = ("api", "worker", "maintenance-worker", "beat")
 
 
 def _compose() -> dict:
@@ -63,8 +63,9 @@ def test_compose_app_services_wait_for_healthy_redis(service):
 def test_compose_healthchecks():
     services = _compose()["services"]
     assert "redis-cli" in " ".join(services["redis"]["healthcheck"]["test"])
-    worker_check = " ".join(services["worker"]["healthcheck"]["test"])
-    assert "inspect ping" in worker_check
+    for worker in ("worker", "maintenance-worker"):
+        worker_check = " ".join(services[worker]["healthcheck"]["test"])
+        assert "inspect ping" in worker_check
     # api uses the image HEALTHCHECK on /healthz, so it must not disable it.
     assert not services["api"].get("healthcheck", {}).get("disable")
 

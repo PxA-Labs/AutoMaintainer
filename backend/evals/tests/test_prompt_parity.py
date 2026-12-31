@@ -30,7 +30,9 @@ def _capture_prompt(monkeypatch, content, iteration=0, review=""):
         # The first read (to build the prompt) 404s; later reads succeed.
         reads = iter([GithubException(404, {}, None)])
 
-        def get_contents(*_a, **_k):
+        def get_contents(path, *_a, **_k):
+            if path != FILE:  # no repository guidance files
+                raise GithubException(404, {}, None)
             error = next(reads, None)
             if error is not None:
                 raise error
@@ -38,9 +40,13 @@ def _capture_prompt(monkeypatch, content, iteration=0, review=""):
 
         repo.get_contents.side_effect = get_contents
     else:
-        repo.get_contents.return_value = SimpleNamespace(
-            decoded_content=content.encode(), sha="s", path=FILE
-        )
+
+        def get_contents(path, *_a, **_k):
+            if path != FILE:  # no repository guidance files
+                raise GithubException(404, {}, None)
+            return SimpleNamespace(decoded_content=content.encode(), sha="s", path=FILE)
+
+        repo.get_contents.side_effect = get_contents
     monkeypatch.setattr(agents, "gh", MagicMock(get_repo=lambda _: repo))
     captured = []
 
@@ -87,6 +93,45 @@ async def test_prompt_matches_implementer_with_maintainer_feedback(monkeypatch):
     state, captured = _capture_prompt(monkeypatch, CONTENT, iteration=1, review=review)
     await agents.implementer_node(state)
     assert captured == [build_implementer_prompt(TASK, FILE, CONTENT, review=review)]
+
+
+@pytest.mark.parametrize(
+    "verification, iteration",
+    [
+        ({"status": "failed", "output_tail": "FAILED t"}, 0),
+        (None, 1),
+        ({}, 1),
+        ({"status": "passed", "output_tail": "ok"}, 1),
+        ({"status": "skipped", "output_tail": "no tests"}, 1),
+        ({"status": "error", "output_tail": "timeout"}, 1),
+        ({"status": "unknown", "output_tail": "?"}, 1),
+    ],
+)
+@pytest.mark.asyncio
+async def test_prompt_unchanged_without_a_failed_verification_of_a_prior_change(
+    monkeypatch, verification, iteration
+):
+    review = '{"verdict": "reject", "reasons": ["No."]}'
+    state, captured = _capture_prompt(
+        monkeypatch, CONTENT, iteration=iteration, review=review
+    )
+    state["verification"] = verification
+    token_calls = []
+    monkeypatch.setattr(
+        agents, "_run_github_token", lambda *a, **k: token_calls.append(1) or "t"
+    )
+    fake_llm = agents.run_llm_with_tools
+    calls_before_llm = []
+
+    async def spy_llm(*a, **k):
+        calls_before_llm.append(len(token_calls))
+        return await fake_llm(*a, **k)
+
+    monkeypatch.setattr(agents, "run_llm_with_tools", spy_llm)
+    await agents.implementer_node(state)
+    assert captured == [build_implementer_prompt(TASK, FILE, CONTENT, review=review)]
+    # The inline guard must skip the token fetch while building the prompt.
+    assert calls_before_llm == [0]
 
 
 def test_prompt_version_is_a_stable_template_hash():

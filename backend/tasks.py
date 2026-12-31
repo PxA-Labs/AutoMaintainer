@@ -2,7 +2,7 @@
 Celery Tasks for AutoMaintainer
 Durable, scalable task execution for agent runs and maintenance.
 
-Schema dependency: cancel_agent_task() revokes the exact running Celery
+Schema dependency: cancel_run_task() revokes the exact running Celery
 task and release_repo_lock() frees the distributed lock, both of which
 need the `runs` table to have a `celery_task_id` column (text, nullable)
 in addition to the existing `repository_id`. If that column doesn't
@@ -11,11 +11,10 @@ exist yet, add it in a migration before deploying this.
 
 import os
 import asyncio
-import inspect
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 import logging
 
@@ -25,7 +24,6 @@ from redis_locks import (
     acquire_repo_lock,
     release_repo_lock,
     is_heartbeat_alive,
-    is_redis_available,
     write_heartbeat,
 )
 
@@ -235,24 +233,6 @@ def _fetch_run_status(run_id: str) -> Optional[str]:
     return rows[0].get("status") if rows else None
 
 
-def _agent_loop_kwargs(**kwargs) -> dict:
-    """
-    Drop keyword arguments run_agent_loop doesn't accept (yet).
-
-    github_installation_id is passed through so runs can act with the
-    installation's credentials, and repository_id so the run's clone is keyed
-    like the IDE routes key it; older run_agent_loop signatures don't take
-    them, so filter by signature rather than risk a TypeError mid-task.
-    """
-    try:
-        params = inspect.signature(run_agent_loop).parameters
-    except (TypeError, ValueError):
-        return kwargs
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-        return kwargs
-    return {k: v for k, v in kwargs.items() if k in params}
-
-
 @shared_task(
     bind=True,
     name="tasks.run_agent_loop_task",
@@ -279,6 +259,7 @@ def run_agent_loop_task(
     trigger_login: Optional[str] = None,
     trigger_source: Optional[str] = None,
     trigger_github_id: Optional[int] = None,
+    transient_retries: int = 0,
 ):
     """
     Celery task to run the agent loop.
@@ -303,6 +284,7 @@ def run_agent_loop_task(
         trigger_login=trigger_login,
         trigger_source=trigger_source,
         trigger_github_id=trigger_github_id,
+        transient_retries=transient_retries,
     )
 
 
@@ -319,6 +301,7 @@ def _execute_agent_run(
     trigger_login: Optional[str] = None,
     trigger_source: Optional[str] = None,
     trigger_github_id: Optional[int] = None,
+    transient_retries: int = 0,
 ):
     """
     Body of run_agent_loop_task. Takes the bound Celery task explicitly so
@@ -344,10 +327,33 @@ def _execute_agent_run(
         lock_acquired = acquire_repo_lock(repository_id, run_id)
     except TRANSIENT_INFRA_ERRORS as e:
         logger.warning(f"Transient error before run {run_id} started: {e!r}")
+        if transient_retries >= TRANSIENT_MAX_RETRIES:
+            asyncio.run(
+                update_run_status(
+                    run_id, "failed", error_message=f"Infrastructure error: {e!r}"
+                )
+            )
+            raise
+        # Counted apart from lock waits, which share Celery's request.retries.
         raise task.retry(
             exc=e,
-            countdown=min(30 * 2**task.request.retries, 300),
-            max_retries=TRANSIENT_MAX_RETRIES,
+            countdown=min(30 * 2**transient_retries, 300),
+            max_retries=LOCK_WAIT_MAX_RETRIES + TRANSIENT_MAX_RETRIES,
+            args=(),  # every argument goes in kwargs; callers enqueue some positionally
+            kwargs=dict(
+                run_id=run_id,
+                repo_name=repo_name,
+                org_id=org_id,
+                user_id=user_id,
+                repository_id=repository_id,
+                github_installation_id=github_installation_id,
+                target_issue_number=target_issue_number,
+                mode=mode,
+                trigger_login=trigger_login,
+                trigger_source=trigger_source,
+                trigger_github_id=trigger_github_id,
+                transient_retries=transient_retries + 1,
+            ),
         )
 
     if not lock_acquired:
@@ -399,7 +405,7 @@ def _execute_agent_run(
         logger.info(f"Starting agent run {run_id} for repo {repo_name}")
 
         # Update status to running, and record the Celery task id so
-        # cancel_agent_task() can later call control.revoke() on the
+        # cancel_run_task() can later call control.revoke() on the
         # exact task, not just flip a DB flag.
         loop.run_until_complete(
             update_run_status(run_id, "running", celery_task_id=task.request.id)
@@ -431,20 +437,18 @@ def _execute_agent_run(
         # The run_agent_loop function from agents.py handles the LangGraph execution
         result = loop.run_until_complete(
             run_agent_loop(
-                **_agent_loop_kwargs(
-                    repo_name=repo_name,
-                    target_issue=target_issue_number,
-                    run_id=run_id,
-                    github_installation_id=github_installation_id,
-                    repository_id=repository_id,
-                    trigger_login=trigger_login,
-                    trigger_source=trigger_source,
-                    trigger_github_id=trigger_github_id,
-                    # Records each TelemetryEvent's tokens and estimated
-                    # cost, then forwards it to the Supabase emitter the
-                    # engine would use without one.
-                    emitter=MetricsEmitter(),
-                )
+                repo_name=repo_name,
+                target_issue=target_issue_number,
+                run_id=run_id,
+                github_installation_id=github_installation_id,
+                repository_id=repository_id,
+                trigger_login=trigger_login,
+                trigger_source=trigger_source,
+                trigger_github_id=trigger_github_id,
+                # Records each TelemetryEvent's tokens and estimated
+                # cost, then forwards it to the Supabase emitter the
+                # engine would use without one.
+                emitter=MetricsEmitter(),
             )
         )
 
@@ -454,6 +458,9 @@ def _execute_agent_run(
                 "status": "failed",
                 "error": f"Agent loop returned invalid result: {result!r}",
             }
+
+        cost_micro = result.get("estimated_cost_microusd", 0)
+        cost_cents, cost_usd = -(-cost_micro // 10_000), cost_micro / 1_000_000
 
         # Update status based on result
         outcome = result.get("status")
@@ -468,7 +475,6 @@ def _execute_agent_run(
                     github_issue_number=result.get("issue_number"),
                     github_pr_number=result.get("pr_number"),
                     github_branch_name=result.get("branch_name"),
-                    github_commit_sha=result.get("commit_sha"),
                 )
             )
 
@@ -478,7 +484,8 @@ def _execute_agent_run(
                     user_id=user_id,
                     run_id=run_id,
                     event_type="agent_run_completed",
-                    metadata={"repo_name": repo_name},
+                    estimated_cost_cents=cost_cents,
+                    metadata={"repo_name": repo_name, "estimated_cost_usd": cost_usd},
                 )
             )
 
@@ -511,7 +518,12 @@ def _execute_agent_run(
                     user_id=user_id,
                     run_id=run_id,
                     event_type="agent_run_failed",
-                    metadata={"repo_name": repo_name, "error": error_msg},
+                    estimated_cost_cents=cost_cents,
+                    metadata={
+                        "repo_name": repo_name,
+                        "error": error_msg,
+                        "estimated_cost_usd": cost_usd,
+                    },
                 )
             )
 
@@ -573,6 +585,23 @@ def _execute_agent_run(
         loop.close()
 
 
+# A queued run has no heartbeat until a worker starts it, and with every
+# worker slot busy on 30-minute runs it can wait well past the 10-minute rule.
+# shortcut: a fixed 2 hours fits a short queue; tie it to queue length if runs
+# ever wait longer.
+QUEUED_RUN_MAX_WAIT = timedelta(hours=2)
+
+
+def _waiting_in_queue(run: dict) -> bool:
+    """True for a queued run younger than QUEUED_RUN_MAX_WAIT."""
+    if run.get("status") != "queued" or not run.get("queued_at"):
+        return False
+    queued_at = datetime.fromisoformat(run["queued_at"].replace("Z", "+00:00"))
+    if queued_at.tzinfo is None:
+        queued_at = queued_at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - queued_at < QUEUED_RUN_MAX_WAIT
+
+
 @shared_task(
     bind=True,
     name="tasks.cleanup_stale_runs",
@@ -600,7 +629,9 @@ def cleanup_stale_runs(self):
         result = loop.run_until_complete(
             asyncio.to_thread(
                 lambda: sb.table("runs")
-                .select("id, org_id, repo_name, repository_id, celery_task_id")
+                .select(
+                    "id, org_id, repo_name, repository_id, celery_task_id, status, queued_at"
+                )
                 .in_("status", ["running", "queued"])
                 .lt("updated_at", cutoff)
                 .execute()
@@ -609,7 +640,11 @@ def cleanup_stale_runs(self):
 
         # ...and with no live heartbeat. is_heartbeat_alive() returns True
         # when Redis is unreachable, so an outage never reaps runs.
-        stale_runs = [r for r in (result.data or []) if not is_heartbeat_alive(r["id"])]
+        stale_runs = [
+            r
+            for r in (result.data or [])
+            if not _waiting_in_queue(r) and not is_heartbeat_alive(r["id"])
+        ]
         cleaned = 0
 
         for run in stale_runs:
@@ -826,58 +861,6 @@ def cancel_run_task(self, run_id: str):
         return {"success": False, "error": str(e)}
     finally:
         loop.close()
-
-
-def start_agent_task(run_id: str, config_payload: dict) -> dict:
-    """
-    Entry point matching the Epic #158 spec: start_agent_task(run_id, config_payload).
-
-    config_payload is expected to contain: repo_name, org_id, user_id,
-    repository_id, github_installation_id, and optionally
-    target_issue_number, mode, trigger_github_id (the caller's GitHub user
-    id), trigger_login (the login stored with it) and trigger_source.
-
-    Decoupling from the FastAPI handler: when Redis is configured and
-    reachable, this enqueues onto the agent_runs queue and returns
-    immediately with a task_id -- the actual agent loop executes in a
-    separate Celery worker process. When Redis is NOT configured (local
-    single-process dev), it falls back to calling the same task function
-    directly, which Celery executes eagerly in-process with zero queue
-    overhead, so `/start` still works without standing up Redis.
-    """
-    kwargs = dict(
-        run_id=run_id,
-        repo_name=config_payload["repo_name"],
-        org_id=config_payload["org_id"],
-        user_id=config_payload["user_id"],
-        repository_id=config_payload["repository_id"],
-        github_installation_id=config_payload["github_installation_id"],
-        target_issue_number=config_payload.get("target_issue_number"),
-        mode=config_payload.get("mode", "autonomous"),
-        trigger_login=config_payload.get("trigger_login"),
-        trigger_source=config_payload.get("trigger_source"),
-        trigger_github_id=config_payload.get("trigger_github_id"),
-    )
-
-    if CELERY_AVAILABLE and is_redis_available():
-        async_result = run_agent_loop_task.delay(**kwargs)
-        return {"success": True, "queued": True, "task_id": async_result.id}
-
-    # Zero-overhead fallback: calling the task object directly (instead of
-    # .delay()) runs it synchronously in this process -- no broker needed.
-    result = run_agent_loop_task(**kwargs)
-    return {"success": True, "queued": False, "result": result}
-
-
-def cancel_agent_task(run_id: str) -> dict:
-    """
-    Entry point matching the Epic #158 spec: cancel_agent_task(run_id).
-    Thin wrapper -- cancel_run_task already does the real work (revoke
-    the Celery task, update DB status to 'cancelled', release the lock).
-    Kept as a separate name so callers can depend on the spec's exact
-    function name without caring whether cancellation is itself a task.
-    """
-    return cancel_run_task(run_id)
 
 
 # Celery signal handlers for monitoring

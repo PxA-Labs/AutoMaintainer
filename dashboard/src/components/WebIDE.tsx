@@ -1147,25 +1147,23 @@ function WebIDEWorkspace({ repoUrl, onDirtyChange }: WebIDEProps) {
       if (!res.ok) throw new Error("Failed to delete");
       if (openTabs.includes(path)) closeTab({ stopPropagation: () => {} }, path);
 
-      // Track as deleted in staged changes
-      const original = originalContents[path] || "";
-      if (original) {
-        setStagedChanges(prev => {
-          const existing = prev.findIndex(c => c.path === path);
-          const change: FileChange = {
-            path,
-            oldContent: original,
-            newContent: "",
-            status: 'deleted'
-          };
-          if (existing >= 0) {
-            const next = [...prev];
-            next[existing] = change;
-            return next;
-          }
-          return [...prev, change];
-        });
-      }
+      // Always stage the delete: the file may never have been opened, or be
+      // empty, and Propose only sends what is staged.
+      setStagedChanges(prev => {
+        const existing = prev.findIndex(c => c.path === path);
+        const change: FileChange = {
+          path,
+          oldContent: originalContents[path] ?? "",
+          newContent: "",
+          status: 'deleted'
+        };
+        if (existing >= 0) {
+          const next = [...prev];
+          next[existing] = change;
+          return next;
+        }
+        return [...prev, change];
+      });
 
       await fetchTree();
     } catch (err: unknown) {

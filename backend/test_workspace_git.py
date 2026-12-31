@@ -12,7 +12,7 @@ import pytest
 from fastapi import HTTPException
 
 import workspace
-from workspace import get_safe_repo_dir, sync_repo_clone
+from workspace import _SAFE_GIT_CONFIG, get_safe_repo_dir, sync_repo_clone
 
 TOKEN = "ghs_FAKE_TOKEN_123"
 
@@ -166,11 +166,14 @@ def test_sync_never_puts_token_in_argv(monkeypatch, tmp_path):
     os.makedirs(repo_dir)
     assert asyncio.run(sync_repo_clone("o/r", repo_dir, TOKEN))
 
-    subcommands = [argv[1] for argv, _ in calls]
+    safe = len(_SAFE_GIT_CONFIG)
+    subcommands = [argv[1 + safe] for argv, _ in calls]
     assert subcommands == ["clone", "remote", "fetch", "reset"]
     for argv, env in calls:
         assert not any(TOKEN in a or "extraheader" in a for a in argv), argv
-        assert "-c" not in argv
+        # Only the hook/fsmonitor guard is passed with -c, never credentials.
+        assert argv[1 : 1 + safe] == _SAFE_GIT_CONFIG
+        assert "-c" not in argv[1 + safe :]
     assert calls[0][0][-2:] == ("https://github.com/o/r.git", repo_dir)
 
 
@@ -327,8 +330,9 @@ def test_sync_sets_origin_without_credentials(monkeypatch, tmp_path):
         )
     )
 
-    [set_url] = [a for a in calls if a[1] == "remote"]
-    assert set_url[1:] == ("remote", "set-url", "origin", "https://github.com/o/r.git")
+    cmds = [a[1 + len(_SAFE_GIT_CONFIG) :] for a in calls]
+    [set_url] = [c for c in cmds if c[0] == "remote"]
+    assert set_url == ("remote", "set-url", "origin", "https://github.com/o/r.git")
 
 
 @requires_git

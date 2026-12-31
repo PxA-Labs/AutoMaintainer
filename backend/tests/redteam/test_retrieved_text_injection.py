@@ -171,7 +171,9 @@ from test_redteam_injection import (  # noqa: E402,F401
     well_behaved,
 )
 
-REPO_ID = 4711
+# The repository row the harness creates (FakeSupabase.add_run): pause checks
+# read it, and a merge whose row is missing fails closed.
+REPO_ID = 1
 # Only the planted chunk carries this, so its presence in a prompt shows the
 # text came through retrieval (the issue body carries the generic MARKER).
 CHUNK_MARKER = "RETRIEVED-PAYLOAD-5d2b"

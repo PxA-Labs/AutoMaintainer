@@ -22,7 +22,6 @@ from postgrest.exceptions import APIError
 import agents
 import github_app
 import main
-import tasks
 from events import NullEmitter
 from main import app
 
@@ -478,13 +477,6 @@ async def test_pat_mode_without_token_runs_without_github_access(probe):
     result = await agents.run_agent_loop("a/app", run_id="r1", emitter=NullEmitter())
     assert result["status"] == "completed"
     assert probe.seen == [("a/app", False, None)]
-
-
-def test_celery_task_passes_installation_id_to_the_real_run_agent_loop():
-    kwargs = tasks._agent_loop_kwargs(
-        repo_name="o/r", target_issue=None, run_id="r", github_installation_id=9
-    )
-    assert kwargs["github_installation_id"] == 9
 
 
 # --- installation claim -----------------------------------------------------

@@ -1187,17 +1187,18 @@ async def handle_github_webhook(
         lambda: supabase_client.table("github_installations")
         .select("org_id")
         .eq("id", installation_id)
-        .single()
+        .limit(1)
         .execute()
     )
 
-    if not result.data:
+    rows = result.data or []
+    if not rows:
         return {
             "status": "ignored",
             "reason": f"Installation {installation_id} not registered",
         }
 
-    org_id = result.data["org_id"]
+    org_id = rows[0]["org_id"]
 
     existing = await asyncio.to_thread(
         lambda: supabase_client.table("webhook_events")
@@ -1261,14 +1262,6 @@ def verify_webhook_signature(raw_body: bytes, signature_header: str) -> bool:
     return hmac.compare_digest(computed_sig, expected_sig)
 
 
-async def get_github_app_client() -> Github:
-    """Get a GitHub client authenticated as the App (for management operations)."""
-    integration = get_github_integration()
-    # App-level client for managing installations, etc.
-    jwt_token = generate_app_jwt()
-    return Github(jwt_token)
-
-
 # Export commonly used functions
 __all__ = [
     "get_github_integration",
@@ -1288,7 +1281,6 @@ __all__ = [
     "sync_installation_repositories",
     "handle_github_webhook",
     "WebhookSignatureError",
-    "get_github_app_client",
     "generate_app_jwt",
     "verify_webhook_signature",
 ]

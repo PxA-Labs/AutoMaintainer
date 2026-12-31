@@ -229,9 +229,14 @@ def git_auth_env(token: Optional[str]) -> dict:
 async def _run_git(
     args: list, cwd: Optional[str], env: dict, timeout: float, quiet: bool = False
 ) -> Optional[int]:
-    """Run git and return its exit code, or None if it timed out (and was killed)."""
+    """Run git and return its exit code, or None if it timed out (and was killed).
+
+    Hooks and fsmonitor are off: a terminal user can write .git/ in the shared
+    clone, and this runs with the worker's credentials in the environment.
+    """
     proc = await asyncio.create_subprocess_exec(
         "git",
+        *_SAFE_GIT_CONFIG,
         *args,
         cwd=cwd,
         env=env,

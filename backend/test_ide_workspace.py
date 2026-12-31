@@ -8,6 +8,7 @@ repository that the faked PyGithub calls commit to, and the shared clone is a
 real clone of it. Nothing here calls GitHub or Supabase.
 """
 
+import asyncio
 import os
 import shutil
 import subprocess
@@ -537,6 +538,33 @@ def test_view_git_ignores_hooks_and_leaves_fetch_head_alone(world):
     assert not fetch_head.exists()
 
 
+def test_clone_sync_ignores_hooks_and_fsmonitor(world):
+    """sync_repo_clone runs in the worker with every server secret in its
+    environment, so code planted in the shared clone's .git must not run."""
+    marker = world.tmp / "hook-ran"
+    hooks = world.clone / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    hook = hooks / "reference-transaction"
+    hook.write_text(
+        f"#!/bin/sh\necho hook >> '{marker.as_posix()}'\n", encoding="utf-8"
+    )
+    hook.chmod(0o755)
+    git(
+        world.clone,
+        "config",
+        "core.fsmonitor",
+        f"echo fsmonitor >> '{marker.as_posix()}'",
+    )
+
+    assert asyncio.run(
+        workspace.sync_repo_clone(
+            REPO, str(world.clone), "fake", remote_url=str(world.origin)
+        )
+    )
+
+    assert not marker.exists()
+
+
 def test_malformed_view_limits_fall_back_to_the_defaults(monkeypatch):
     monkeypatch.setenv("IDE_VIEW_MAX", "lots")
     monkeypatch.setenv("IDE_VIEW_TTL_HOURS", "a day")
@@ -574,3 +602,22 @@ def test_non_git_directories_are_served_as_before(tmp_path, monkeypatch):
     assert workspace.refresh_ide_view(clone, "0123456789ab", "b", None, REPO) is None
     assert workspace.ide_branch_changes(clone, "0123456789ab") == []
     assert not Path(tmp_path / workspace.IDE_VIEWS_DIR).exists()
+
+
+def test_search_stops_reading_files_once_it_has_100_matches(tmp_path, monkeypatch):
+    """Not every match in the repo, then cut to 100 (#730)."""
+    for n in range(5):
+        (tmp_path / f"f{n}.txt").write_text("e\n" * 60)
+    opened = []
+    real_open = open
+
+    def counting_open(path, *args, **kwargs):
+        opened.append(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(main, "open", counting_open, raising=False)
+
+    results = main._search_files(tmp_path, "e")
+
+    assert len(results) == 100
+    assert len(opened) == 2

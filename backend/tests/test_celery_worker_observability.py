@@ -1,8 +1,8 @@
 """The Celery worker sets up OpenTelemetry and its heartbeat (#527).
 
 celery_app must call observability.install_celery_worker_hooks() at import:
-each prefork child then runs init_worker_observability (providers, the
-Cloud Monitoring reader when switched on, and the celery_worker_heartbeat
+each prefork child then runs init_worker_observability (providers and the
+celery_worker_heartbeat
 gauge the "worker heartbeat absent" alert watches) after the fork, and
 flushes its metrics when it exits.
 

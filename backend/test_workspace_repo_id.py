@@ -233,17 +233,6 @@ def test_route_id_is_only_used_for_the_repository_it_was_looked_up_for():
 # --- the id reaches the run ------------------------------------------------------
 
 
-def test_celery_task_passes_repository_id_to_the_real_run_agent_loop():
-    kwargs = tasks._agent_loop_kwargs(
-        repo_name="o/r",
-        target_issue=None,
-        run_id="r",
-        github_installation_id=9,
-        repository_id=101,
-    )
-    assert kwargs["repository_id"] == 101
-
-
 def test_execute_agent_run_passes_the_runs_repository_id(monkeypatch):
     seen = {}
 

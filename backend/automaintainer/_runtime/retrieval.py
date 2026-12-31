@@ -8,11 +8,10 @@ agents' prompts without touching how it is computed:
   existing tree-sitter indexer (``ast_indexer``, used read-only); other text
   files, and source files with no definitions, become file-level chunks.
   Chunks are capped in lines and characters.
-* **Embedding** (:class:`Embedder`): :class:`VertexEmbedder` calls Vertex AI
-  ``text-embedding-005`` through google-genai (the optional ``rag`` extra,
-  imported lazily) with batching and retries; :class:`HashingEmbedder` is a
-  deterministic, offline bag-of-identifiers embedder for tests and the
-  offline recall eval. Both produce 768-dimensional unit vectors.
+* **Embedding** (:class:`Embedder`): :class:`HashingEmbedder` is a
+  deterministic, offline bag-of-identifiers embedder (no network, no
+  credentials, no cost). It produces 768-dimensional unit vectors, the
+  ``code_chunks`` column width; any other :class:`Embedder` must match it.
 * **Retrieval** (:class:`Retriever`): :class:`PgvectorRetriever` calls the
   ``match_code_chunks`` RPC (supabase/migrations/*_code_chunks_pgvector.sql);
   :class:`InMemoryRetriever` ranks chunks in Python. A retriever's tenant
@@ -37,7 +36,6 @@ import logging
 import math
 import os
 import re
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Protocol, Sequence, runtime_checkable
@@ -47,14 +45,11 @@ from .change_limits import DEFAULT_DENYLIST, path_matches
 
 logger = logging.getLogger("retrieval")  # legacy name, as the other runtime modules
 
-EMBEDDING_DIMENSIONS = 768  # text-embedding-005; the code_chunks column width
-DEFAULT_EMBEDDING_MODEL = "text-embedding-005"
-DEFAULT_LOCATION = "us-central1"
+EMBEDDING_DIMENSIONS = 768  # the code_chunks column width
 
 # Size caps. A chunk longer than MAX_CHUNK_LINES is split into windows of
 # that many lines; each window is cut at MAX_CHUNK_CHARS (minified code,
-# data blobs). text-embedding-005 reads at most 2048 tokens per input and
-# truncates the rest, so ~6000 characters is about what it can use anyway.
+# data blobs).
 MAX_CHUNK_LINES = 150
 MAX_CHUNK_CHARS = 6000
 MAX_FILE_BYTES = 256_000
@@ -86,8 +81,8 @@ SKIPPED_FILE_NAMES = frozenset(
 )
 SKIPPED_SUFFIXES = (".min.js", ".min.css", ".map", ".lock")
 
-# Files that hold credentials are never chunked: a chunk is sent to Vertex AI
-# and stored in code_chunks.content, where every member of the organization
+# Files that hold credentials are never chunked: a chunk can reach an LLM
+# prompt and is stored in code_chunks.content, where every member of the organization
 # can read it. change_limits.DEFAULT_DENYLIST's secret entries come first;
 # the rest are private keys and credential files of common tools. Matched
 # with change_limits.path_matches (a pattern without "/" matches the file
@@ -480,125 +475,6 @@ class HashingEmbedder:
 
     def embed_query(self, text: str) -> list[float]:
         return self._embed(text)
-
-
-# HTTP statuses worth retrying: rate limit, timeouts, server-side failures.
-_RETRYABLE_CODES = frozenset({408, 429, 500, 502, 503, 504})
-
-
-def _is_retryable(exc: BaseException) -> bool:
-    if isinstance(exc, (ConnectionError, TimeoutError)):
-        return True
-    code = getattr(exc, "code", None)
-    return isinstance(code, int) and code in _RETRYABLE_CODES
-
-
-class VertexEmbedder:
-    """Vertex AI text embeddings through google-genai (the ``rag`` extra).
-
-    Configuration, each overridable by argument:
-
-    * ``RAG_EMBEDDING_MODEL`` (default ``text-embedding-005``);
-    * ``GOOGLE_CLOUD_PROJECT`` (required) and ``GOOGLE_CLOUD_LOCATION``
-      (default ``us-central1``): the project billed and the region the code
-      is sent to;
-    * ``RAG_EMBEDDING_BATCH_SIZE`` (default 16; Vertex accepts at most 250
-      inputs and about 20k tokens per request, and chunks run to ~1.5k
-      tokens).
-
-    Credentials are application default credentials (on Cloud Run, the
-    service account). Transient failures (429, 5xx, connection errors) are
-    retried ``max_retries`` times with exponential backoff (1s, 2s, 4s, ...,
-    capped at 30s); anything else is raised at once. Documents are embedded
-    with task type RETRIEVAL_DOCUMENT and queries with CODE_RETRIEVAL_QUERY.
-
-    google-genai is imported on first use, so importing this module needs
-    neither the extra nor credentials.
-    """
-
-    def __init__(
-        self,
-        *,
-        model: str | None = None,
-        project: str | None = None,
-        location: str | None = None,
-        batch_size: int | None = None,
-        max_retries: int = 5,
-        backoff_base: float = 1.0,
-        backoff_cap: float = 30.0,
-        client=None,
-        sleep: Callable[[float], None] = time.sleep,
-    ):
-        self.model = (
-            model or os.getenv("RAG_EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODEL
-        )
-        self.project = project or os.getenv("GOOGLE_CLOUD_PROJECT") or None
-        self.location = (
-            location or os.getenv("GOOGLE_CLOUD_LOCATION") or DEFAULT_LOCATION
-        )
-        size = batch_size or int(os.getenv("RAG_EMBEDDING_BATCH_SIZE") or 16)
-        self.batch_size = max(1, min(size, 250))
-        self.max_retries = max(0, max_retries)
-        self.backoff_base = backoff_base
-        self.backoff_cap = backoff_cap
-        self._client = client
-        self._sleep = sleep
-
-    def _get_client(self):
-        if self._client is None:
-            if not self.project:
-                raise RuntimeError(
-                    "VertexEmbedder needs a Google Cloud project: set "
-                    "GOOGLE_CLOUD_PROJECT (and optionally GOOGLE_CLOUD_LOCATION)"
-                )
-            from google import genai  # the optional "rag" extra
-
-            self._client = genai.Client(
-                vertexai=True, project=self.project, location=self.location
-            )
-        return self._client
-
-    def _call(self, texts: list[str], task_type: str) -> list[list[float]]:
-        client = self._get_client()
-        config = {
-            "task_type": task_type,
-            "output_dimensionality": EMBEDDING_DIMENSIONS,
-            "auto_truncate": True,
-        }
-        attempt = 0
-        while True:
-            try:
-                response = client.models.embed_content(
-                    model=self.model, contents=texts, config=config
-                )
-                break
-            except Exception as exc:
-                if attempt >= self.max_retries or not _is_retryable(exc):
-                    raise
-                self._sleep(min(self.backoff_cap, self.backoff_base * 2**attempt))
-                attempt += 1
-        embeddings = list(getattr(response, "embeddings", None) or [])
-        if len(embeddings) != len(texts):
-            raise ValueError(
-                f"Vertex returned {len(embeddings)} embeddings for {len(texts)} inputs"
-            )
-        vectors = [list(e.values or []) for e in embeddings]
-        for v in vectors:
-            if len(v) != EMBEDDING_DIMENSIONS:
-                raise ValueError(
-                    f"expected {EMBEDDING_DIMENSIONS}-dimensional embeddings, got {len(v)}"
-                )
-        return vectors
-
-    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        texts = list(texts)
-        vectors: list[list[float]] = []
-        for i in range(0, len(texts), self.batch_size):
-            vectors += self._call(texts[i : i + self.batch_size], "RETRIEVAL_DOCUMENT")
-        return vectors
-
-    def embed_query(self, text: str) -> list[float]:
-        return self._call([text], "CODE_RETRIEVAL_QUERY")[0]
 
 
 # --------------------------------------------------------------------------

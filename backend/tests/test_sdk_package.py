@@ -40,8 +40,10 @@ RUNTIME_MODULES = (
     "change_limits",
     "events",
     "github_app",
+    "github_guard",
     "merge_audit",
     "merge_policy",
+    "pause",
     "rate_limiter",
     "redis_locks",
     "retrieval",
@@ -51,7 +53,6 @@ RUNTIME_MODULES = (
 )
 RUNNER_SUBMODULES = (
     "base",
-    "cloud_run_job_sandbox",
     "docker_sandbox",
     "local",
     "sandbox",
@@ -254,7 +255,8 @@ def test_every_subpackage_is_a_regular_package():
 
     assert runtime.__file__ is not None
     found = {m.name for m in pkgutil.iter_modules(runtime.__path__)}
-    assert found == set(RUNTIME_MODULES)
+    # spend is new in #675: it never had a top-level name to alias.
+    assert found == set(RUNTIME_MODULES) | {"spend"}
 
 
 def test_every_runner_submodule_is_aliased():

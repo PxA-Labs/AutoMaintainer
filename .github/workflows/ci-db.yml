@@ -13,7 +13,7 @@ name: Database & Contract Tests
 on:
   pull_request:
     branches: [ "main" ]
-    paths:
+    paths: &db_paths
       - 'backend/**'
       - 'supabase_schema.sql'
       - 'supabase/**'
@@ -21,6 +21,11 @@ on:
       - 'scripts/import-legacy-history.sql'
       - 'dashboard/src/**'
       - '.github/workflows/ci-db.yml'
+  # Also on main: a change that reaches main without a PR (for example a
+  # security fix merged from a private advisory fork) is still tested here.
+  push:
+    branches: [ "main" ]
+    paths: *db_paths
 
 permissions:
   contents: read

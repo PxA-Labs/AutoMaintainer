@@ -6,10 +6,6 @@ Manual only; it calls the provider and costs money. Not run by CI or the
 test suite. From backend/, with the adk extra installed::
 
     GROQ_API_KEY=... uv run --extra adk python -m evals.spike_adk_groq --repeats 5
-    # the fallback, Gemini on Vertex AI (ADC credentials, no Groq key):
-    GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=... \\
-    GOOGLE_CLOUD_LOCATION=us-central1 \\
-    uv run --extra adk python -m evals.spike_adk_groq --model vertex_ai/gemini-2.5-flash
 
 Each repeat gives the Reviewer's real system prompt and its four read-only
 tools (the same declarations ``reviewer_adk`` registers) one small review
@@ -188,14 +184,10 @@ async def spike(model_name: str, api_key, repeats: int) -> bool:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    from automaintainer._specialists import reviewer_adk
-
-    api_key = None
-    if not reviewer_adk._is_gemini(args.model):
-        api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
-        if not api_key:
-            print("error: GROQ_API_KEY is not set", file=sys.stderr)
-            return 2
+    api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
+    if not api_key:
+        print("error: GROQ_API_KEY is not set", file=sys.stderr)
+        return 2
     try:
         import google.adk  # noqa: F401
     except ImportError:

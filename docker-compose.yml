@@ -1,4 +1,5 @@
-# Local / prod-like topology: API + Celery worker + Celery beat + Redis.
+# Local / prod-like topology: API + Celery agent worker + Celery maintenance
+# worker + Celery beat + Redis.
 #
 #   cp backend/.env.example backend/.env   # git-ignored; fill it in
 #   docker compose up --build
@@ -45,7 +46,7 @@ services:
 
   worker:
     <<: *app
-    # Consumes every queue the app routes to. Scale agent capacity with
+    # Agent runs and RAG indexing (both long). Scale agent capacity with
     # `docker compose up --scale worker=N` (all replicas share the volume).
     command:
       - celery
@@ -53,10 +54,33 @@ services:
       - celery_app
       - worker
       - -Q
-      - agent_runs,maintenance,github_sync,default
+      - agent_runs,rag_indexing
       - -l
       - info
       - --concurrency=2
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A celery_app inspect ping -d celery@$$HOSTNAME --timeout 5 >/dev/null"]
+      interval: 60s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
+
+  maintenance-worker:
+    <<: *app
+    # Webhooks, stale-run cleanup and repo sync, kept off the agent worker so
+    # 30-minute runs holding its slots cannot starve them.
+    command:
+      - celery
+      - -A
+      - celery_app
+      - worker
+      - -Q
+      - maintenance,github_sync,default
+      - -l
+      - info
+      - --concurrency=2
+    # These tasks never touch repository clones.
+    volumes: []
     healthcheck:
       test: ["CMD-SHELL", "celery -A celery_app inspect ping -d celery@$$HOSTNAME --timeout 5 >/dev/null"]
       interval: 60s

@@ -373,6 +373,11 @@ async def test_maintainer_json_approval_merges_under_auto_policy(monkeypatch, re
     pr = repo.get_pull.return_value
     pr.get_files.return_value = []
     pr.merged = False
+    repo.get_commit.return_value.get_combined_status.return_value = SimpleNamespace(
+        statuses=[
+            SimpleNamespace(context="automaintainer/verification", state="success")
+        ]
+    )
     # A run started by a repository writer (trusted-trigger gate, trust.py),
     # identified by GitHub user id (#491).
     repo.get_collaborator_permission.return_value = "write"

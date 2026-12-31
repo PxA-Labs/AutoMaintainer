@@ -72,17 +72,15 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 WORKDIR /build
 COPY backend/pyproject.toml backend/uv.lock ./
 # EXTRAS: comma-separated optional dependency groups of backend/pyproject.toml.
-# The server extra is always installed; "server,rag" adds the Vertex AI
-# client code retrieval needs (docs/RAG.md), "adk" the ADK Reviewer. Any
-# other name fails the build. The deploy workflow passes the repository
-# variable IMAGE_EXTRAS.
+# The server extra is always installed; "server,adk" adds the ADK Reviewer.
+# Any other name fails the build.
 ARG EXTRAS="server"
 RUN set -eu; \
     extras=""; \
     for e in $(echo "$EXTRAS" | tr ',' ' '); do \
         case "$e" in \
             server) ;; \
-            rag|adk) extras="$extras --extra $e" ;; \
+            adk) extras="$extras --extra $e" ;; \
             *) echo "Unknown extra in EXTRAS: $e" >&2; exit 1 ;; \
         esac; \
     done; \
@@ -133,7 +131,7 @@ RUN printf '%s\n' \
     '#!/bin/bash' \
     'set -u' \
     'trap "kill -TERM \$(jobs -p) 2>/dev/null" TERM INT' \
-    'celery -A celery_app worker -Q "${CELERY_QUEUES:-agent_runs}" -l info --concurrency="${CELERY_CONCURRENCY:-2}" &' \
+    'celery -A celery_app worker -Q "${CELERY_QUEUES:-agent_runs,rag_indexing}" -l info --concurrency="${CELERY_CONCURRENCY:-2}" &' \
     'uvicorn main:app --host 0.0.0.0 --port "${PORT:-7860}" &' \
     'wait -n' \
     'rc=$?' \

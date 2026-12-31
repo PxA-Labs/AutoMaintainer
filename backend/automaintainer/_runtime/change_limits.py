@@ -18,8 +18,10 @@ Limits come from three places, later ones overriding earlier ones:
    exempts globs from the denylist). The caller must read it from the base
    branch, never from the change, so a change cannot relax its own limits.
 
-``.automaintainer.yml`` itself is always denied; ``allow`` cannot exempt it,
-because it holds both these limits and the verification command.
+``HARDLINE`` paths (``.automaintainer.yml``, workflows, CI actions, CODEOWNERS,
+release files, secrets) are always denied: neither ``allow`` nor a replaced
+denylist can exempt them, because they hold the limits, the verification
+command, the pipeline itself or credentials.
 
 Glob syntax: ``*`` and ``?`` do not cross ``/``; ``**`` matches any number of
 directories. A pattern without ``/`` matches the file name in any directory
@@ -62,18 +64,21 @@ DEFAULT_MAX_LINES = 500
 # package runs instead of pytest). npm reads the project ``.npmrc`` (its
 # ``script-shell`` decides what runs ``npm test``).
 #
-# This is a partial guard. Test files are not denied: writing tests is part
+# This is a partial guard. Test files are not denied (writing tests is part
 # of the agent's job, and the Maintainer sees the verification output
-# instead. Nor are setup files or other modules the tests load (their names
-# are configurable). Denying by name cannot stop a root module that shadows
-# something pytest imports, standard library included (``argparse.py``,
-# ``inspect.py``); the detected command closes that by putting the root
-# last on ``sys.path`` (verification.PYTEST_LAUNCHER). No
-# default protects a custom ``test_command``: a repository that sets one
-# should deny its entry point (a script, a Makefile) with
-# ``change_limits.deny``. A repository that wants the agent to edit one of
-# these files lists it under ``change_limits.allow`` in its base-branch
-# ``.automaintainer.yml``.
+# instead); changing an existing one is held for a human by
+# held_test_file_violations (#685). Nor are setup files or other modules the
+# tests load (their names are configurable). Denying by name cannot stop a
+# root module that shadows something pytest imports, standard library
+# included (``argparse.py``, ``inspect.py``); the detected command closes
+# that by putting the root last on ``sys.path``
+# (verification.PYTEST_LAUNCHER). No default protects a custom
+# ``test_command``: a repository that sets one should deny its entry point
+# (a script, a Makefile) with ``change_limits.deny``. A repository that
+# wants the agent to edit one of these files lists it under
+# ``change_limits.allow`` in its base-branch ``.automaintainer.yml``,
+# except the ``HARDLINE`` paths below (workflows, ``.env*``, ``*.pem``,
+# ``*.key`` and others), which ``allow`` cannot exempt.
 DEFAULT_DENYLIST = (
     ".github/workflows/**",
     "Dockerfile*",
@@ -88,6 +93,14 @@ DEFAULT_DENYLIST = (
     "Cargo.lock",
     "Gemfile.lock",
     "composer.lock",
+    # Dependency manifests: a change adds or swaps what gets installed.
+    "requirements*.txt",
+    "Pipfile",
+    "go.mod",
+    "go.sum",
+    "Cargo.toml",
+    "Gemfile",
+    "composer.json",
     ".env*",
     "*.pem",
     "*.key",
@@ -121,10 +134,24 @@ DEFAULT_DENYLIST = (
     "**/pytest/**",
     "**/_pytest/**",
     ".npmrc",
+    # Read into every later prompt as repository guidance (#687), so an
+    # agent edit to them would steer the runs that follow.
+    "AGENTS.md",
+    "CONTRIBUTING.md",
     CONFIG_FILE,
 )
 # Denied whatever the denylist or allowlist say.
-PROTECTED = (CONFIG_FILE,)
+HARDLINE = (
+    CONFIG_FILE,
+    ".github/workflows/**",
+    ".github/actions/**",
+    "CODEOWNERS",
+    ".github/release*.yml",
+    ".github/release*.yaml",
+    ".env*",
+    "*.pem",
+    "*.key",
+)
 
 SECTION_START = "<!-- automaintainer:change-limits:start -->"
 SECTION_END = "<!-- automaintainer:change-limits:end -->"
@@ -255,6 +282,8 @@ def limits_from_config(
 @lru_cache(maxsize=256)
 def _glob_regex(pattern: str) -> re.Pattern:
     pattern = pattern.strip().lstrip("/")
+    if pattern.endswith("/"):  # gitignore-style "vendor/" means everything under it
+        pattern += "**"
     parts = []
     i = 0
     while i < len(pattern):
@@ -284,11 +313,16 @@ def path_matches(path: str, pattern: str) -> bool:
     return _glob_regex(pattern).fullmatch(path) is not None
 
 
+def is_hardline(path: str) -> Optional[str]:
+    """The HARDLINE glob that ``path`` matches, or None."""
+    return next((p for p in HARDLINE if path_matches(path, p)), None)
+
+
 def denied_by(path: str, limits: ChangeLimits) -> Optional[str]:
     """The denylist glob that ``path`` matches, or None when it is allowed."""
-    for pattern in PROTECTED:
-        if path_matches(path, pattern):
-            return pattern
+    hardline = is_hardline(path)
+    if hardline is not None:
+        return hardline
     if any(path_matches(path, p) for p in limits.allow):
         return None
     return next((p for p in limits.deny if path_matches(path, p)), None)
@@ -310,6 +344,80 @@ def count_line_changes(old: str, new: str) -> tuple[int, int]:
         if tag in ("replace", "insert"):
             added += j2 - j1
     return added, removed
+
+
+# `**/test/**` is the Node/Go/Ruby-minitest layout and also covers Maven/Gradle
+# `src/test/**`; it holds fixtures under test/ too, which is deliberate (a hold
+# is a draft needs-human PR, not a refusal). `spec/**` is not listed because
+# spec/ often holds API specs; RSpec is caught by name, the two helpers play
+# conftest's role, and spec/support and spec/factories hold the shared setup
+# they load (#708). Snapshots are expected output: rewriting one to match a
+# broken change passes the test. Django's tests.py and Go's testdata/ fixtures
+# count too.
+TEST_FILE_PATTERNS = (
+    "test_*.py",
+    "*_test.py",
+    "conftest.py",
+    "**/tests/**",
+    "**/__tests__/**",
+    "*.test.ts",
+    "*.test.js",
+    "*.spec.ts",
+    "*.spec.js",
+    "*.test.tsx",
+    "*.test.jsx",
+    "*.test.mjs",
+    "*.test.cjs",
+    "*.test.mts",
+    "*.test.cts",
+    "*.spec.tsx",
+    "*.spec.jsx",
+    "*.spec.mjs",
+    "*.spec.cjs",
+    "*.spec.mts",
+    "*.spec.cts",
+    "**/test/**",
+    "*_test.go",
+    "*_spec.rb",
+    "spec_helper.rb",
+    "rails_helper.rb",
+    "**/spec/support/**",
+    "**/spec/factories/**",
+    "*.snap",
+    "**/__snapshots__/**",
+    "tests.py",
+    "**/testdata/**",
+)
+
+_ASSERT_LINE = re.compile(r"^\s*(assert\b|self\.assert\w*\(|expect\()")
+
+
+def is_test_file(path: str) -> bool:
+    return any(path_matches(path, p) for p in TEST_FILE_PATTERNS)
+
+
+def held_test_file_violations(path: str, old: Optional[str], new: str) -> list[str]:
+    """A violation when ``new`` changes or deletes an existing test file.
+
+    ``old`` is the base copy: None means the file is absent on the base
+    branch (a new file, allowed); "" means an existing empty file (held).
+    The count of assertion lines removed only enriches the message.
+    """
+    if old is None or old == new or not is_test_file(path):
+        return []
+    old_lines, new_lines = old.splitlines(), new.splitlines()
+    removed = added = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, old_lines, new_lines, autojunk=False
+    ).get_opcodes():
+        if tag in ("replace", "delete"):
+            removed += sum(bool(_ASSERT_LINE.match(x)) for x in old_lines[i1:i2])
+        if tag in ("replace", "insert"):
+            added += sum(bool(_ASSERT_LINE.match(x)) for x in new_lines[j1:j2])
+    msg = f"{_code(path)} is an existing test file; changes to tests need a human."
+    if removed > added:
+        msg += f" It removes {removed - added} assertion lines."
+    return [msg]
 
 
 def _code(text: str) -> str:
@@ -336,9 +444,14 @@ def find_violations(changes: Sequence[FileChange], limits: ChangeLimits) -> list
         for path in dict.fromkeys(filter(None, (change.path, change.previous_path))):
             pattern = denied_by(path, limits)
             if pattern is not None:
+                note = (
+                    " It is a hardline path: change_limits.allow cannot exempt it."
+                    if pattern in HARDLINE
+                    else ""
+                )
                 violations.append(
                     f"{_code(path)} matches the protected path pattern "
-                    f"{_code(pattern)}."
+                    f"{_code(pattern)}.{note}"
                 )
     return violations
 
