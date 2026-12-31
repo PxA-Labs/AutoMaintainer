@@ -109,6 +109,21 @@ _run_github_credentials: ContextVar[Optional[GitHubCredentials]] = ContextVar(
 _run_trigger_trust: ContextVar[Optional[dict]] = ContextVar(
     "run_trigger_trust", default=None
 )
+# The local clone of the current run's repository. GitNexus's MCP server is
+# limited to it, so the LLM's code-graph tools cannot reach another
+# repository indexed on the same worker (possibly another tenant's).
+_run_repo_dir: ContextVar[Optional[str]] = ContextVar("run_repo_dir", default=None)
+
+
+def _gitnexus_server_env(repo_dir: str) -> dict:
+    """Environment for ``gitnexus mcp``: no server secrets, read-only, and
+    only this run's clone reachable."""
+    from automaintainer.runners.local import child_environment
+
+    env = child_environment()
+    env["GITNEXUS_MCP_READ_ONLY"] = "1"
+    env["GITNEXUS_MCP_ALLOWED_REPOS"] = repo_dir
+    return env
 
 
 class _RunGithubClient:
@@ -1568,7 +1583,9 @@ async def run_llm_with_tools(
     model for the tool agent, so its calls take the plain completion path.
     """
     engine = active_engine()
-    if engine is not None and engine.llm is not None:
+    repo_dir = _run_repo_dir.get()
+    # No clone bound means nothing to scope GitNexus to: answer without tools.
+    if (engine is not None and engine.llm is not None) or not repo_dir:
         try:
             return await run_llm(
                 system_prompt, user_prompt, estimated_tokens=estimated_tokens
@@ -1588,7 +1605,12 @@ async def run_llm_with_tools(
         import platform
 
         cmd = "gitnexus.cmd" if platform.system() == "Windows" else "gitnexus"
-        server_params = StdioServerParameters(command=cmd, args=["mcp"])
+        server_params = StdioServerParameters(
+            command=cmd,
+            args=["mcp"],
+            env=_gitnexus_server_env(repo_dir),
+            cwd=repo_dir,
+        )
 
         model = _routed_model(role)
         reservation = await _reserve_spend(
@@ -4755,6 +4777,13 @@ async def _run_pipeline_body(
     auth_failure = await _bind_run_github_credentials(
         run_id, repo_name, github_installation_id
     )
+    from .workspace import get_safe_repo_dir
+
+    try:
+        _run_repo_dir.set(str(get_safe_repo_dir(repo_name, repository_id)))
+    except Exception:
+        # An unusable name gets no clone and therefore no code-graph tools.
+        _run_repo_dir.set(None)
     if auth_failure:
         return await _fail_run(
             run_id, "GITHUB_AUTH_UNAVAILABLE", auth_failure, AgentPhase.SYSTEM, None

@@ -26,6 +26,7 @@ import math
 import sys
 import types
 from datetime import datetime, timezone
+from contextvars import ContextVar
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -55,6 +56,7 @@ except ImportError:  # before spend.py exists: every test fails with this messag
 from test_agent_merge_policy import APPROVE, VERIFIED, _setup, _state
 
 RUN = "run-675"
+CLONE = "/workspaces/_by_id/675"
 ORG = "org-675"
 LARGE = "llama-3.3-70b-versatile"
 SMALL = "llama-3.1-8b-instant"
@@ -301,7 +303,16 @@ async def test_run_llm_charges_actual_usage_after_call(monkeypatch, llm_world):
 
 def _fake_mcp(monkeypatch):
     """Stand-ins for the MCP client modules, so run_llm_with_tools reaches
-    its tool loop without a GitNexus process."""
+    its tool loop without a GitNexus process. Returns the kwargs each
+    StdioServerParameters got."""
+    server_params = []
+    monkeypatch.setattr(
+        agents, "_run_repo_dir", ContextVar("run_repo_dir", default=CLONE)
+    )
+
+    class Params:
+        def __init__(self, **kwargs):
+            server_params.append(kwargs)
 
     class Ctx:
         def __init__(self, *a, **k):
@@ -326,7 +337,7 @@ def _fake_mcp(monkeypatch):
     for name, attrs in {
         "mcp": {},
         "mcp.client": {},
-        "mcp.client.stdio": {"stdio_client": Ctx, "StdioServerParameters": Ctx},
+        "mcp.client.stdio": {"stdio_client": Ctx, "StdioServerParameters": Params},
         "mcp.client.session": {"ClientSession": Session},
         "langchain_mcp_adapters": {},
         "langchain_mcp_adapters.tools": {"load_mcp_tools": load_mcp_tools},
@@ -334,6 +345,43 @@ def _fake_mcp(monkeypatch):
         module = types.ModuleType(name)
         module.__dict__.update(attrs)
         monkeypatch.setitem(sys.modules, name, module)
+    return server_params
+
+
+@pytest.mark.asyncio
+async def test_gitnexus_is_read_only_scoped_to_the_run_clone_and_secret_free(
+    monkeypatch,
+):
+    server_params = _fake_mcp(monkeypatch)
+    monkeypatch.setattr(agents, "active_engine", lambda: None)
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "service-" + "secret")
+
+    class Manager:
+        async def execute_with_retry(self, fn, estimated_tokens=0):
+            return "answer"
+
+    async def get_manager():
+        return Manager()
+
+    monkeypatch.setattr(agents, "get_rate_limit_manager", get_manager)
+    assert await agents.run_llm_with_tools("sys", "usr") == "answer"
+    (params,) = server_params
+    assert params["cwd"] == CLONE
+    assert params["env"]["GITNEXUS_MCP_READ_ONLY"] == "1"
+    assert params["env"]["GITNEXUS_MCP_ALLOWED_REPOS"] == CLONE
+    assert "SUPABASE_SERVICE_KEY" not in params["env"]
+
+
+@pytest.mark.asyncio
+async def test_no_bound_clone_answers_without_gitnexus(monkeypatch):
+    server_params = _fake_mcp(monkeypatch)
+    monkeypatch.setattr(
+        agents, "_run_repo_dir", ContextVar("run_repo_dir", default=None)
+    )
+    monkeypatch.setattr(agents, "active_engine", lambda: None)
+    monkeypatch.setattr(agents, "run_llm", AsyncMock(return_value="plain"))
+    assert await agents.run_llm_with_tools("sys", "usr") == "plain"
+    assert server_params == []
 
 
 @pytest.mark.asyncio
