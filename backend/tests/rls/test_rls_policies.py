@@ -580,7 +580,7 @@ def test_runs_cannot_be_moved_to_another_org(db):
             "UPDATE runs SET org_id = %s WHERE id = %s",
             (str(ORG_B), str(TENANT_A.run_id)),
         )
-        assert moved == "denied"
+        assert moved in (0, "denied")
 
 
 # --------------------------------------------------------------------------
@@ -605,19 +605,35 @@ def test_owner_can_invite_into_own_org(db):
         assert attempt(cur, *_insert_row("organization_members", TENANT_A, USER_A)) == 1
 
 
-def test_member_can_start_and_update_own_runs(db):
+def test_members_cannot_write_runs(db):
+    # Runs are written by the backend only: a client row could block an issue
+    # or steer the worker through status and checkpoint.
     with session(db, "authenticated", USER_A) as cur:
-        statement, params = _insert_row("runs", TENANT_A, USER_A)
-        assert attempt(cur, statement, params) == 1
-        new_run = params[0]
+        assert attempt(cur, *_insert_row("runs", TENANT_A, USER_A)) == "denied"
+        assert attempt(cur, "UPDATE runs SET status = 'cancelled'") in (0, "denied")
+
+
+def test_admin_cannot_add_an_accepted_member_or_touch_the_owner(db):
+    with session(db, "authenticated", USER_A) as cur:
+        accepted = (
+            "INSERT INTO organization_members (org_id, user_id, role, joined_at)"
+            " VALUES (%s, %s, 'admin', '2000-01-01')"
+        )
+        assert attempt(cur, accepted, (str(ORG_A), str(USER_B))) == "denied"
+        owner = "INSERT INTO organization_members (org_id, user_id, role) VALUES (%s, %s, 'owner')"
+        assert attempt(cur, owner, (str(ORG_A), str(USER_B))) == "denied"
+        assert attempt(cur, "UPDATE organization_members SET role = 'member'") in (
+            0,
+            "denied",
+        )
         assert (
             attempt(
-                cur, "UPDATE runs SET status = 'cancelled' WHERE id = %s", (new_run,)
+                cur,
+                "DELETE FROM organization_members WHERE org_id = %s AND role = 'owner'",
+                (str(ORG_A),),
             )
-            == 1
+            == 0
         )
-        cur.execute("SELECT org_id::text FROM runs WHERE id = %s", (new_run,))
-        assert cur.fetchone() == (str(ORG_A),)
 
 
 def test_member_cannot_start_runs_as_someone_else(db):

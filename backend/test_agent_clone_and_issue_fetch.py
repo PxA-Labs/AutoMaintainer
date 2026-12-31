@@ -100,7 +100,7 @@ async def test_clone_nonzero_exit_aborts_architect(offline, monkeypatch, caplog)
 
     assert exc.value.error_code == "REPO_CLONE_FAILED"
     assert exc.value.phase == agents.AgentPhase.ARCHITECT
-    assert seen and seen[0][:2] == ("git", "clone")
+    assert seen and "clone" in seen[0]
     # The token never reaches git's argv or any message.
     assert all(TOKEN not in str(a) for a in seen)
     _assert_no_token(str(exc.value))

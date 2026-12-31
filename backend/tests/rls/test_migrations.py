@@ -227,8 +227,6 @@ def test_upgrades_a_database_built_from_an_older_schema(db):
             DROP INDEX runs_one_active_per_issue;
             ALTER TABLE runs DROP COLUMN trigger_source,
                 DROP COLUMN trigger_github_id, DROP COLUMN trigger_login;
-            DROP POLICY runs_insert_own ON runs;
-            DROP POLICY runs_update_own ON runs;
             DROP POLICY ide_insert_own ON ide_sessions;
             DROP POLICY ide_update_own ON ide_sessions;
             DROP FUNCTION repository_in_org(BIGINT, UUID, BIGINT);

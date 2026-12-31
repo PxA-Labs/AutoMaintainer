@@ -8,6 +8,7 @@ repository that the faked PyGithub calls commit to, and the shared clone is a
 real clone of it. Nothing here calls GitHub or Supabase.
 """
 
+import asyncio
 import os
 import shutil
 import subprocess
@@ -535,6 +536,33 @@ def test_view_git_ignores_hooks_and_leaves_fetch_head_alone(world):
 
     assert not marker.exists()
     assert not fetch_head.exists()
+
+
+def test_clone_sync_ignores_hooks_and_fsmonitor(world):
+    """sync_repo_clone runs in the worker with every server secret in its
+    environment, so code planted in the shared clone's .git must not run."""
+    marker = world.tmp / "hook-ran"
+    hooks = world.clone / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    hook = hooks / "reference-transaction"
+    hook.write_text(
+        f"#!/bin/sh\necho hook >> '{marker.as_posix()}'\n", encoding="utf-8"
+    )
+    hook.chmod(0o755)
+    git(
+        world.clone,
+        "config",
+        "core.fsmonitor",
+        f"echo fsmonitor >> '{marker.as_posix()}'",
+    )
+
+    assert asyncio.run(
+        workspace.sync_repo_clone(
+            REPO, str(world.clone), "fake", remote_url=str(world.origin)
+        )
+    )
+
+    assert not marker.exists()
 
 
 def test_malformed_view_limits_fall_back_to_the_defaults(monkeypatch):
