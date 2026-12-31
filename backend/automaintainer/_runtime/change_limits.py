@@ -283,6 +283,8 @@ def limits_from_config(
 @lru_cache(maxsize=256)
 def _glob_regex(pattern: str) -> re.Pattern:
     pattern = pattern.strip().lstrip("/")
+    if pattern.endswith("/"):  # gitignore-style "vendor/" means everything under it
+        pattern += "**"
     parts = []
     i = 0
     while i < len(pattern):

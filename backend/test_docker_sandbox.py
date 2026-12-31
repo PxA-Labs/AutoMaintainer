@@ -295,6 +295,8 @@ def test_no_runtime_flag_by_default():
         ("SANDBOX_WORKSPACE_SIZE", "1g,uid=0"),
         ("SANDBOX_USER", "0"),
         ("SANDBOX_USER", "0:0"),
+        ("SANDBOX_USER", "00"),
+        ("SANDBOX_USER", "000:0"),
         ("SANDBOX_USER", "root"),
         ("SANDBOX_IMAGE", "--privileged"),
         ("SANDBOX_RUNTIME", "runsc --privileged"),
