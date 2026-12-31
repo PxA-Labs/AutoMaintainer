@@ -5,12 +5,12 @@ from agents import (
     broadcast_log,
     extract_final_agent_content,
     extract_target_file,
-    get_all_groq_keys,
     normalize_generated_code,
     should_implement,
     should_iterate,
 )
 from main import parse_allowed_origins
+from rate_limiter import get_all_groq_keys
 from workspace import get_base_workspace_dir, get_safe_repo_dir, get_safe_target_path
 from fastapi import HTTPException
 

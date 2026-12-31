@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 import agents
 from main import get_admin_metrics
@@ -26,6 +27,9 @@ class Query:
         return self
 
     def gte(self, *_args, **_kwargs):
+        return self
+
+    def maybe_single(self):
         return self
 
     def execute(self):
@@ -53,10 +57,8 @@ class Supabase:
             ],
             "recent_runs_detailed": [],
             "daily_usage_summary": [],
+            "organization_members": {"role": "admin"},
         }
-
-    def rpc(self, *_args, **_kwargs):
-        return Query(SimpleNamespace(data=True))
 
     def table(self, name):
         query = Query(SimpleNamespace(data=self.responses[name]))
@@ -125,3 +127,10 @@ async def _metrics(monkeypatch, **responses):
     supabase.responses.update(responses)
     monkeypatch.setattr(agents, "supabase", supabase)
     return await get_admin_metrics("org-1", "user-1")
+
+
+@pytest.mark.asyncio
+async def test_admin_metrics_refuse_a_non_admin(monkeypatch):
+    with pytest.raises(HTTPException) as refused:
+        await _metrics(monkeypatch, organization_members={"role": "member"})
+    assert refused.value.status_code == 403

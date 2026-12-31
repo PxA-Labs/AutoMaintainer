@@ -704,30 +704,6 @@ def test_worker_passes_the_trigger_to_the_run(monkeypatch):
     assert seen["trigger_github_id"] == 583231
 
 
-def test_task_without_a_trigger_runs_with_an_unknown_one(monkeypatch):
-    """A message queued before this change carries no trigger: it still
-    runs, and is never merged automatically."""
-    seen = {}
-
-    def fake_task(**kwargs):
-        seen.update(kwargs)
-
-    monkeypatch.setattr(tasks, "is_redis_available", lambda: False)
-    monkeypatch.setattr(tasks, "run_agent_loop_task", fake_task)
-    tasks.start_agent_task(
-        "run-1",
-        {
-            "repo_name": "o/r",
-            "org_id": "org-1",
-            "user_id": "u",
-            "repository_id": 1,
-            "github_installation_id": 7,
-        },
-    )
-    assert seen["trigger_login"] is None and seen["trigger_source"] is None
-    assert seen["trigger_github_id"] is None
-
-
 def test_worker_accepts_a_message_queued_before_the_github_id(monkeypatch):
     """A message queued by an API without #491 has no trigger_github_id
     kwarg: the task still runs it, with no id (so it is never auto-merged)."""

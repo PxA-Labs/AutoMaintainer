@@ -1289,21 +1289,6 @@ def _repo_guidance(gh_repo, base_ref: str) -> str:
     )
 
 
-def get_all_groq_keys():
-    config = active_config()
-    if config is not None:
-        return [k.get_secret_value() for k in config.groq_api_keys]
-    keys = []
-    primary = os.getenv("GROQ_API_KEY")
-    if primary:
-        keys.append(primary)
-    for i in range(1, 10):
-        k = os.getenv(f"GROQ_API_KEY_{i}")
-        if k:
-            keys.append(k)
-    return keys
-
-
 class AgentState(TypedDict):
     repo_name: str
     # GitHub's repository id (``repositories.id``), or None when the run has
@@ -3066,13 +3051,6 @@ def _evaluate_change_limits(
     )
     violations += change_limits.held_test_file_violations(path, base_content, code)
     return violations, change_limits.denied_by(path, limits) is None
-
-
-def _change_limit_violations(
-    gh_repo, base_branch: str, path: str, code: str, base_content=None
-) -> list[str]:
-    """The violations of _evaluate_change_limits."""
-    return _evaluate_change_limits(gh_repo, base_branch, path, code, base_content)[0]
 
 
 async def _check_change_limits(

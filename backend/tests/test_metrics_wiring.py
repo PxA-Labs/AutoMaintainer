@@ -16,6 +16,7 @@ No Redis, Supabase, GitHub or LLM is used.
 """
 
 import asyncio
+import inspect
 import re
 import sys
 from pathlib import Path
@@ -291,13 +292,22 @@ def test_a_metrics_failure_never_fails_the_run(fake_run, monkeypatch):
     assert fake_run.statuses["run-1"] == "completed"
 
 
-def test_the_real_run_agent_loop_accepts_the_emitter():
-    # _agent_loop_kwargs drops arguments run_agent_loop does not take; the
-    # token metrics depend on the real signature keeping ``emitter``.
+def test_the_real_run_agent_loop_takes_every_argument_the_task_passes():
+    # The task calls run_agent_loop with these keywords; a rename would
+    # fail every run with a TypeError.
     assert tasks.run_agent_loop is agents.run_agent_loop
-    emitter = telemetry_metrics.MetricsEmitter()
-    kwargs = tasks._agent_loop_kwargs(repo_name="o/r", emitter=emitter)
-    assert kwargs["emitter"] is emitter
+    params = inspect.signature(agents.run_agent_loop).parameters
+    assert {
+        "repo_name",
+        "target_issue",
+        "run_id",
+        "github_installation_id",
+        "repository_id",
+        "trigger_login",
+        "trigger_source",
+        "trigger_github_id",
+        "emitter",
+    } <= set(params)
 
 
 # --- The TelemetryEvent consumer -------------------------------------------
