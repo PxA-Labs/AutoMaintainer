@@ -74,7 +74,7 @@ export function useLogs(activeRunId: string | null) {
     setAgentStatus({ ...DEFAULT_AGENT_STATUS });
 
     let isReplaying = true;
-    let historyRequested = false;
+    let refetched = false;
     const realtimeBuffer: any[] = [];
     const processedLogIds = new Set<string>();
 
@@ -199,7 +199,9 @@ export function useLogs(activeRunId: string | null) {
           ) {
             setSystemHealth((prev) => ({
               latency: accumulator.lastLatency ?? prev.latency,
-              tokensUsed: accumulator.historyTokens,
+              // Add, not set: history loads twice and each row is
+              // counted once (processedLogIds skips rows already seen).
+              tokensUsed: prev.tokensUsed + accumulator.historyTokens,
             }));
           }
 
@@ -229,6 +231,7 @@ export function useLogs(activeRunId: string | null) {
         }
       }
     };
+    fetchHistory();
 
     const channel = supabase
       .channel(`logs_${activeRunId}`)
@@ -255,13 +258,12 @@ export function useLogs(activeRunId: string | null) {
           console.log(
             `Subscribed to Supabase Realtime for run ${activeRunId}`
           );
-        }
-        // Load history once inserts are being delivered, so no row falls
-        // between the two (the buffer and id dedupe cover the overlap). An
-        // error or timeout status still loads it, just without live rows.
-        if (!historyRequested) {
-          historyRequested = true;
-          fetchHistory();
+          // Rows inserted after the first history load but before inserts
+          // were delivered would be lost: load once more to fill that gap.
+          if (!refetched) {
+            refetched = true;
+            fetchHistory();
+          }
         }
       });
 

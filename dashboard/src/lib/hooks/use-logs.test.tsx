@@ -113,6 +113,8 @@ describe("useLogs", () => {
     const { result } = renderHook(() => useLogs("run-3"));
     await waitFor(() => expect(realtime.status).toBeDefined());
 
+    await act(async () => {}); // the first history load finishes
+    db.push({ id: "t", log_type: "ui_update", metadata: { systemHealth: { tokensUsed: 7 } } });
     db.push({ id: "late", log_type: "log", message: "written before SUBSCRIBED" });
     await act(async () => realtime.status!("SUBSCRIBED"));
 
@@ -120,6 +122,7 @@ describe("useLogs", () => {
       expect(result.current.logs.at(-1)?.msg).toBe("written before SUBSCRIBED")
     );
     expect(result.current.logs).toHaveLength(1 + 1001); // "Connecting..." + history
+    expect(result.current.systemHealth.tokensUsed).toBe(7);
   });
 
   it("caps locally added logs", () => {
