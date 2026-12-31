@@ -98,11 +98,11 @@ All `user_id`-style columns (`organization_members.user_id`, `runs.user_id`, `in
 
 Five phases, each tracked by its own issue. Each phase is one or more PRs with their own tests, and the app keeps working on Supabase until phase 5:
 
-1. **Dashboard on Amplify Hosting. (#752).** Independent of the database; uses the build settings from #670.
-2. **Database on RDS and the backend off `supabase-py`. (#753).** Port the schema (`app.current_user_id()`, application roles, no Supabase objects) and run the RLS suite against plain Postgres 16 with pgvector. Then write a data-access module over `psycopg` and move the 12 backend files to it, module by module behind the existing tests. Add API endpoints for the dashboard's four direct reads, and switch the dashboard to them.
-3. **Sign-in on Cognito. (#754).** Prototype GitHub sign-in through Cognito first (section 4). Then add Amplify Auth in the dashboard and JWKS verification in the API, plus the `users` table and the trusted GitHub-id mapping.
-4. **Live logs from the API. (#755).** Add the `GET /runs/{id}/logs` cursor endpoint, and poll it in `use-logs.ts`.
-5. **Cutover and Supabase removal. (#756).** Dry-run the GitHub-id export and the data-only copy against a copy of the data. Then cut over in a maintenance window and keep Supabase read-only for the agreed period. Finally, remove `supabase-py`, `supabase/` and the Supabase settings and docs.
+1. **Dashboard on Amplify Hosting (#752).** Independent of the database; uses the build settings from #670.
+2. **Database on RDS and the backend off `supabase-py` (#753).** Port the schema (`app.current_user_id()`, application roles, no Supabase objects) and run the RLS suite against plain Postgres 16 with pgvector. Then write a data-access module over `psycopg` and move the 12 backend files to it, module by module behind the existing tests. Add API endpoints for the dashboard's four direct reads, and switch the dashboard to them.
+3. **Sign-in on Cognito (#754).** Prototype GitHub sign-in through Cognito first (section 4). Then add Amplify Auth in the dashboard and JWKS verification in the API, plus the `users` table and the trusted GitHub-id mapping.
+4. **Live logs from the API (#755).** Add the `GET /runs/{id}/logs` cursor endpoint, and poll it in `use-logs.ts`.
+5. **Cutover and Supabase removal (#756).** Dry-run the GitHub-id export and the data-only copy against a copy of the data. Then cut over in a maintenance window and keep Supabase read-only for the agreed period. Finally, remove `supabase-py`, `supabase/` and the Supabase settings and docs.
 
 ## Open questions
 
