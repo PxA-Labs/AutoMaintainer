@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 
+- **celery**: Give RAG indexing its own queue so it can't fill the maintenance worker ([#744](https://github.com/PxA-Labs/AutoMaintainer/pull/744)) (closes [#743](https://github.com/PxA-Labs/AutoMaintainer/issues/743)) - @purvanshjoshi
 - **celery**: Count transient retries apart from lock waits, and give webhooks and cleanup their own worker ([#739](https://github.com/PxA-Labs/AutoMaintainer/pull/739)) (closes [#721](https://github.com/PxA-Labs/AutoMaintainer/issues/721), [#722](https://github.com/PxA-Labs/AutoMaintainer/issues/722)) - @purvanshjoshi
 - **agents**: Stop the run when the issue can't be created, charge every tool retry, and fall back from draft PRs ([#738](https://github.com/PxA-Labs/AutoMaintainer/pull/738)) (closes [#717](https://github.com/PxA-Labs/AutoMaintainer/issues/717), [#718](https://github.com/PxA-Labs/AutoMaintainer/issues/718), [#728](https://github.com/PxA-Labs/AutoMaintainer/issues/728)) - @purvanshjoshi
 - **api**: Ignore unregistered-installation webhooks, take Celery calls off the event loop, stop IDE search at 100 matches ([#737](https://github.com/PxA-Labs/AutoMaintainer/pull/737)) (closes [#719](https://github.com/PxA-Labs/AutoMaintainer/issues/719), [#727](https://github.com/PxA-Labs/AutoMaintainer/issues/727), [#730](https://github.com/PxA-Labs/AutoMaintainer/issues/730)) - @purvanshjoshi
