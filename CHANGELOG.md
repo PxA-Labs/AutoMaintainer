@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **celery**: Count transient retries apart from lock waits, and give webhooks and cleanup their own worker ([#739](https://github.com/PxA-Labs/AutoMaintainer/pull/739)) (closes [#721](https://github.com/PxA-Labs/AutoMaintainer/issues/721), [#722](https://github.com/PxA-Labs/AutoMaintainer/issues/722)) - @purvanshjoshi
+- **agents**: Stop the run when the issue can't be created, charge every tool retry, and fall back from draft PRs ([#738](https://github.com/PxA-Labs/AutoMaintainer/pull/738)) (closes [#717](https://github.com/PxA-Labs/AutoMaintainer/issues/717), [#718](https://github.com/PxA-Labs/AutoMaintainer/issues/718), [#728](https://github.com/PxA-Labs/AutoMaintainer/issues/728)) - @purvanshjoshi
+- **api**: Ignore unregistered-installation webhooks, take Celery calls off the event loop, stop IDE search at 100 matches ([#737](https://github.com/PxA-Labs/AutoMaintainer/pull/737)) (closes [#719](https://github.com/PxA-Labs/AutoMaintainer/issues/719), [#727](https://github.com/PxA-Labs/AutoMaintainer/issues/727), [#730](https://github.com/PxA-Labs/AutoMaintainer/issues/730)) - @purvanshjoshi
+- **admin**: Count org_health rows once and chart usage per day ([#736](https://github.com/PxA-Labs/AutoMaintainer/pull/736)) (closes [#723](https://github.com/PxA-Labs/AutoMaintainer/issues/723), [#724](https://github.com/PxA-Labs/AutoMaintainer/issues/724)) - @purvanshjoshi
+- **runtime**: Detect JS tests/ folders as npm, match 'vendor/' deny globs, refuse SANDBOX_USER=00 ([#735](https://github.com/PxA-Labs/AutoMaintainer/pull/735)) (closes [#720](https://github.com/PxA-Labs/AutoMaintainer/issues/720), [#729](https://github.com/PxA-Labs/AutoMaintainer/issues/729)) - @purvanshjoshi
+- **dashboard**: Stage every IDE delete and load complete run log history ([#734](https://github.com/PxA-Labs/AutoMaintainer/pull/734)) (closes [#725](https://github.com/PxA-Labs/AutoMaintainer/issues/725), [#726](https://github.com/PxA-Labs/AutoMaintainer/issues/726)) - @purvanshjoshi
+- **tasks**: Don't reap queued runs as stale while they wait for a worker slot ([#733](https://github.com/PxA-Labs/AutoMaintainer/pull/733)) (closes [#716](https://github.com/PxA-Labs/AutoMaintainer/issues/716)) - @purvanshjoshi
+### CI/CD & Infrastructure
+
+- **db**: Also run the contract and RLS tests on pushes to main ([#732](https://github.com/PxA-Labs/AutoMaintainer/pull/732)) - @purvanshjoshi
+### Dependency Updates & Maintenance
+
+- Delete dead code found in the v1.1.0 audit ([#740](https://github.com/PxA-Labs/AutoMaintainer/pull/740)) (closes [#731](https://github.com/PxA-Labs/AutoMaintainer/issues/731)) - @purvanshjoshi
+- **release**: Cut 1.1.0 and point the changelog compare links at the newest version ([#714](https://github.com/PxA-Labs/AutoMaintainer/pull/714)) - @purvanshjoshi
+
 ## [1.1.0] - 2026-12-31
 
 ### CI/CD & Infrastructure
