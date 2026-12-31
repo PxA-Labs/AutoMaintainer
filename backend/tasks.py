@@ -15,7 +15,7 @@ import inspect
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 import logging
 
@@ -582,6 +582,23 @@ def _execute_agent_run(
         loop.close()
 
 
+# A queued run has no heartbeat until a worker starts it, and with every
+# worker slot busy on 30-minute runs it can wait well past the 10-minute rule.
+# shortcut: a fixed 2 hours fits a short queue; tie it to queue length if runs
+# ever wait longer.
+QUEUED_RUN_MAX_WAIT = timedelta(hours=2)
+
+
+def _waiting_in_queue(run: dict) -> bool:
+    """True for a queued run younger than QUEUED_RUN_MAX_WAIT."""
+    if run.get("status") != "queued" or not run.get("queued_at"):
+        return False
+    queued_at = datetime.fromisoformat(run["queued_at"].replace("Z", "+00:00"))
+    if queued_at.tzinfo is None:
+        queued_at = queued_at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - queued_at < QUEUED_RUN_MAX_WAIT
+
+
 @shared_task(
     bind=True,
     name="tasks.cleanup_stale_runs",
@@ -609,7 +626,9 @@ def cleanup_stale_runs(self):
         result = loop.run_until_complete(
             asyncio.to_thread(
                 lambda: sb.table("runs")
-                .select("id, org_id, repo_name, repository_id, celery_task_id")
+                .select(
+                    "id, org_id, repo_name, repository_id, celery_task_id, status, queued_at"
+                )
                 .in_("status", ["running", "queued"])
                 .lt("updated_at", cutoff)
                 .execute()
@@ -618,7 +637,11 @@ def cleanup_stale_runs(self):
 
         # ...and with no live heartbeat. is_heartbeat_alive() returns True
         # when Redis is unreachable, so an outage never reaps runs.
-        stale_runs = [r for r in (result.data or []) if not is_heartbeat_alive(r["id"])]
+        stale_runs = [
+            r
+            for r in (result.data or [])
+            if not _waiting_in_queue(r) and not is_heartbeat_alive(r["id"])
+        ]
         cleaned = 0
 
         for run in stale_runs:
