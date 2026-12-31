@@ -358,8 +358,7 @@ def test_rename_away_from_a_hardline_path_is_flagged_even_when_allowed():
     assert len(found) == 1 and ".github/workflows/ci.yml" in found[0]
 
 
-def test_protected_is_hardline():
-    assert cl.PROTECTED is cl.HARDLINE
+def test_config_file_is_hardline():
     assert cl.CONFIG_FILE in cl.HARDLINE
 
 

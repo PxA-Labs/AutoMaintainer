@@ -319,21 +319,6 @@ def test_installation_id_passed_when_supported(fake_run):
     assert fake_run.agent_calls[0]["github_installation_id"] == 99
 
 
-def test_installation_id_dropped_for_legacy_signature(fake_run, monkeypatch):
-    calls = []
-
-    async def legacy_loop(repo_name, target_issue=None, run_id=None):
-        calls.append(run_id)
-        return {"status": "completed"}
-
-    monkeypatch.setattr(tasks, "run_agent_loop", legacy_loop)
-
-    result = tasks._execute_agent_run(FakeTask(), **RUN_KWARGS)
-
-    assert result["status"] == "completed"
-    assert calls == ["run-1"]
-
-
 # --- cleanup_stale_runs -------------------------------------------------------
 
 

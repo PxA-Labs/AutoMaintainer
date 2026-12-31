@@ -86,8 +86,7 @@ MAX_RAG_TOP_K = 50
 _ADK_MODULES = ("google.adk", "litellm")
 
 # rate_limiter.RateLimitManager.initialize: GROQ_API_KEY, then GROQ_API_KEY_1
-# to GROQ_API_KEY_19, in this order. (agents.get_all_groq_keys stops at _9, but
-# every call goes through the rate limiter's pool, so that is the contract.)
+# to GROQ_API_KEY_19, in this order.
 GROQ_KEY_POOL_ENV: tuple[str, ...] = ("GROQ_API_KEY",) + tuple(
     f"GROQ_API_KEY_{i}" for i in range(1, 20)
 )

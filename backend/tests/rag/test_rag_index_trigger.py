@@ -81,7 +81,7 @@ def test_disabled_by_default_nothing_is_enqueued(monkeypatch, enqueued):
 @pytest.mark.parametrize(
     "args, kwargs",
     [
-        ((), {"repository_id": REPO_ID, "run_id": "r"}),  # tasks.start_agent_task
+        ((), {"repository_id": REPO_ID, "run_id": "r"}),  # a retried run (all kwargs)
         (("run", "acme/widgets", ORG, "user", REPO_ID, 77), {}),  # main.py /start
     ],
 )

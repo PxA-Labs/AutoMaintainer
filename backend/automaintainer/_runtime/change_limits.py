@@ -152,7 +152,6 @@ HARDLINE = (
     "*.pem",
     "*.key",
 )
-PROTECTED = HARDLINE
 
 SECTION_START = "<!-- automaintainer:change-limits:start -->"
 SECTION_END = "<!-- automaintainer:change-limits:end -->"

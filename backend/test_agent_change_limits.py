@@ -525,7 +525,7 @@ def test_limits_and_base_content_are_read_from_the_base_branch():
         }
     )
 
-    found = agents._change_limit_violations(repo, "main", "app.py", "a\nB\nc\nd\n")
+    found = agents._evaluate_change_limits(repo, "main", "app.py", "a\nB\nc\nd\n")[0]
 
     assert found == ["4 lines changed, above the limit of 3."]
     assert {ref for _, ref in repo.refs} == {"main"}
@@ -533,7 +533,7 @@ def test_limits_and_base_content_are_read_from_the_base_branch():
 
 def test_invalid_base_config_fails_closed():
     repo = _Contents({("main", ".automaintainer.yml"): "change_limits: 5\n"})
-    found = agents._change_limit_violations(repo, "main", "app.py", "x", "")
+    found = agents._evaluate_change_limits(repo, "main", "app.py", "x", "")[0]
     assert found == [
         "Invalid change limits on the base branch: change_limits must be a mapping."
     ]
@@ -541,7 +541,7 @@ def test_invalid_base_config_fails_closed():
 
 def test_unreadable_base_fails_closed():
     repo = _Contents({}, error=GithubException(500, {"message": "boom"}, None))
-    found = agents._change_limit_violations(repo, "main", "app.py", "x", "")
+    found = agents._evaluate_change_limits(repo, "main", "app.py", "x", "")[0]
     assert len(found) == 1 and "could not be evaluated" in found[0]
 
 
