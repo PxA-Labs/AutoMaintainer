@@ -6,6 +6,7 @@ import sys
 from unittest.mock import MagicMock
 
 import pytest
+from github import GithubException
 
 import agents
 from events import BaseEvent, ErrorEvent, EventEmitter
@@ -73,6 +74,29 @@ async def test_brainstormer_llm_failure_does_not_create_issue(offline, monkeypat
         )
     assert exc.value.error_code == "LLM_EXECUTION_FAILED"
     offline.create_issue.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "paused, code", [(True, "RUN_PAUSED"), (False, "CREATE_ISSUE_FAILED")]
+)
+async def test_brainstormer_issue_failure_stops_the_run(
+    offline, monkeypatch, paused, code
+):
+    # #717: a pause or a GitHub error while opening the run issue ends the run.
+    async def idea(*a, **k):
+        return "An idea"
+
+    monkeypatch.setattr(agents, "run_llm_with_tools", idea)
+    monkeypatch.setattr(
+        agents.pause, "check_run_write", lambda *a: "repo paused" if paused else None
+    )
+    offline.create_issue.side_effect = GithubException(502, "bad gateway")
+    with pytest.raises(agents.PipelineAbortError) as exc:
+        await agents.brainstormer_node(
+            {"repo_name": "o/r", "architect_directive": "Fix app.py:1-2"}
+        )
+    assert exc.value.error_code == code
 
 
 @pytest.mark.asyncio

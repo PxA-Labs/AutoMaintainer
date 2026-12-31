@@ -705,6 +705,54 @@ async def test_tool_path_failure_after_reserve_charges_one_call_not_two(
 
 
 @pytest.mark.asyncio
+async def test_tool_path_retry_charges_every_attempt(monkeypatch, fake_redis):
+    # #718: a failed attempt's tokens count too, not only the last attempt's.
+    monkeypatch.setenv("PER_RUN_COST_CAP_USD", "10")
+    _fake_mcp(monkeypatch)
+    monkeypatch.setattr(agents, "active_engine", lambda: None)
+    attempts = []
+
+    class LLM:
+        def __init__(self, **kwargs):
+            pass
+
+        def with_fallbacks(self, others):
+            return self
+
+    class Agent:
+        async def astream(self, *a, **k):
+            attempts.append(1)
+            usage = {"input_tokens": 1000, "output_tokens": 1000, "total_tokens": 2000}
+            msg = SimpleNamespace(
+                usage_metadata=usage, content="answer", response_metadata={}
+            )
+            yield {"agent": {"messages": [msg]}}
+            if len(attempts) == 1:
+                raise RuntimeError("tool error")
+
+    class Manager:
+        async def execute_with_retry(self, fn, estimated_tokens=0):
+            try:
+                return await fn("k")
+            except RuntimeError:
+                return await fn("k")
+
+    async def get_manager():
+        return Manager()
+
+    monkeypatch.setattr(agents, "ChatGroq", LLM)
+    monkeypatch.setattr(agents, "create_react_agent", lambda llm, tools: Agent())
+    monkeypatch.setattr(agents, "get_rate_limit_manager", get_manager)
+    token = agents.current_run_id.set(RUN)
+    try:
+        assert await agents.run_llm_with_tools("sys", "usr") == "answer"
+    finally:
+        agents.current_run_id.reset(token)
+    assert len(attempts) == 2
+    assert fake_redis.store[RUN_KEY] == spend.estimate_cost_microusd(LARGE, 2000, 2000)
+
+
+@pytest.mark.asyncio
 async def test_settle_after_midnight_uses_the_reserved_org_key(monkeypatch, fake_redis):
     monkeypatch.setenv("PER_ORG_DAILY_COST_CAP_USD", "1")
 
