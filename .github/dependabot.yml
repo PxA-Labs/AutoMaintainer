@@ -18,6 +18,10 @@ updates:
       # mcp<2.0.0); see backend/pyproject.toml.
       - dependency-name: "mcp"
         update-types: ["version-update:semver-major"]
+      # httpx 0.29 breaks `from supabase import create_client` (see #609).
+      # Remove once supabase-py supports it.
+      - dependency-name: "httpx"
+        versions: [">=0.29"]
 
   # JavaScript dependencies (dashboard)
   - package-ecosystem: "npm"
