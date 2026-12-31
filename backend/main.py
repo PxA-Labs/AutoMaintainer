@@ -882,7 +882,8 @@ async def start_agents(
 
     # Queue the Celery task
     try:
-        task = run_agent_loop_task.apply_async(
+        task = await asyncio.to_thread(
+            run_agent_loop_task.apply_async,
             args=[
                 run_id,
                 req.repo_name,
@@ -960,11 +961,15 @@ async def get_run_status(run_id: str, org_id: str = Depends(get_org_id)):
     # If still queued/running, check Celery task status
     celery_task_id = run.get("celery_task_id")
     if celery_task_id and run["status"] in ("queued", "running"):
-        try:
+
+        def _celery_state():
             celery_result = celery_app.AsyncResult(celery_task_id)
-            run["celery_status"] = celery_result.status
-            run["celery_result"] = (
-                celery_result.result if celery_result.ready() else None
+            ready = celery_result.ready()
+            return celery_result.status, celery_result.result if ready else None
+
+        try:
+            run["celery_status"], run["celery_result"] = await asyncio.to_thread(
+                _celery_state
             )
         except Exception:
             pass
@@ -2330,7 +2335,7 @@ async def _complete_app_setup(
         claim = verify_setup_state(state)
         # Single use: consumed before anything else is done with it, so a
         # replay (or a retry after a failure) needs a new install URL.
-        consume_setup_state(claim)
+        await asyncio.to_thread(consume_setup_state, claim)
     except SetupStateError as e:
         logger.warning(f"GitHub App setup callback with a bad state: {e}")
         # A replayed state reports "expired": either way the link can no
@@ -2797,7 +2802,7 @@ async def get_working_changes(
     return {"branch": branch, "changes": changes}
 
 
-def _search_files(repo_dir: Path, q: str) -> list:
+def _search_files(repo_dir: Path, q: str, limit: int = 100) -> list:
     ignored_dirs = _BROWSE_IGNORED | {".next"}
     results = []
     needle = q.lower()
@@ -2825,6 +2830,8 @@ def _search_files(repo_dir: Path, q: str) -> list:
                                     "snippet": line.strip()[:200],
                                 }
                             )
+                            if len(results) >= limit:
+                                return results
             except UnicodeDecodeError:
                 pass
             except Exception:
@@ -2850,7 +2857,7 @@ async def search_repo(
     except Exception as e:
         raise internal_error(500, "Search failed", e)
 
-    return {"query": q, "results": results[:100]}
+    return {"query": q, "results": results}
 
 
 def _read_text_file(target_path: Path) -> dict:

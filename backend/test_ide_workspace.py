@@ -602,3 +602,22 @@ def test_non_git_directories_are_served_as_before(tmp_path, monkeypatch):
     assert workspace.refresh_ide_view(clone, "0123456789ab", "b", None, REPO) is None
     assert workspace.ide_branch_changes(clone, "0123456789ab") == []
     assert not Path(tmp_path / workspace.IDE_VIEWS_DIR).exists()
+
+
+def test_search_stops_reading_files_once_it_has_100_matches(tmp_path, monkeypatch):
+    """Not every match in the repo, then cut to 100 (#730)."""
+    for n in range(5):
+        (tmp_path / f"f{n}.txt").write_text("e\n" * 60)
+    opened = []
+    real_open = open
+
+    def counting_open(path, *args, **kwargs):
+        opened.append(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(main, "open", counting_open, raising=False)
+
+    results = main._search_files(tmp_path, "e")
+
+    assert len(results) == 100
+    assert len(opened) == 2

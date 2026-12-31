@@ -1187,17 +1187,18 @@ async def handle_github_webhook(
         lambda: supabase_client.table("github_installations")
         .select("org_id")
         .eq("id", installation_id)
-        .single()
+        .limit(1)
         .execute()
     )
 
-    if not result.data:
+    rows = result.data or []
+    if not rows:
         return {
             "status": "ignored",
             "reason": f"Installation {installation_id} not registered",
         }
 
-    org_id = result.data["org_id"]
+    org_id = rows[0]["org_id"]
 
     existing = await asyncio.to_thread(
         lambda: supabase_client.table("webhook_events")
