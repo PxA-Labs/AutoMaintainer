@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 
+- **redis**: Time out the API's Redis and Celery calls instead of hanging on a stuck Redis ([#751](https://github.com/PxA-Labs/AutoMaintainer/pull/751)) (closes [#742](https://github.com/PxA-Labs/AutoMaintainer/issues/742)) - @purvanshjoshi
 - **celery**: Give RAG indexing its own queue so it can't fill the maintenance worker ([#744](https://github.com/PxA-Labs/AutoMaintainer/pull/744)) (closes [#743](https://github.com/PxA-Labs/AutoMaintainer/issues/743)) - @purvanshjoshi
 - **celery**: Count transient retries apart from lock waits, and give webhooks and cleanup their own worker ([#739](https://github.com/PxA-Labs/AutoMaintainer/pull/739)) (closes [#721](https://github.com/PxA-Labs/AutoMaintainer/issues/721), [#722](https://github.com/PxA-Labs/AutoMaintainer/issues/722)) - @purvanshjoshi
 - **agents**: Stop the run when the issue can't be created, charge every tool retry, and fall back from draft PRs ([#738](https://github.com/PxA-Labs/AutoMaintainer/pull/738)) (closes [#717](https://github.com/PxA-Labs/AutoMaintainer/issues/717), [#718](https://github.com/PxA-Labs/AutoMaintainer/issues/718), [#728](https://github.com/PxA-Labs/AutoMaintainer/issues/728)) - @purvanshjoshi
