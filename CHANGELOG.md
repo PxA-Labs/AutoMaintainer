@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **db**: Also run the contract and RLS tests on pushes to main ([#732](https://github.com/PxA-Labs/AutoMaintainer/pull/732)) - @purvanshjoshi
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump fastapi from 0.168.5 to 0.169.1 in /backend ([#746](https://github.com/PxA-Labs/AutoMaintainer/pull/746)) - @dependabot[bot]
 - **deps**: Bump amannn/action-semantic-pull-request from 6.1.4 to 6.1.5 ([#745](https://github.com/PxA-Labs/AutoMaintainer/pull/745)) - @dependabot[bot]
 - Delete dead code found in the v1.1.0 audit ([#740](https://github.com/PxA-Labs/AutoMaintainer/pull/740)) (closes [#731](https://github.com/PxA-Labs/AutoMaintainer/issues/731)) - @purvanshjoshi
 - **release**: Cut 1.1.0 and point the changelog compare links at the newest version ([#714](https://github.com/PxA-Labs/AutoMaintainer/pull/714)) - @purvanshjoshi
