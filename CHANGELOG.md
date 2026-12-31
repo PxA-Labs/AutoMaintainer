@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **db**: Also run the contract and RLS tests on pushes to main ([#732](https://github.com/PxA-Labs/AutoMaintainer/pull/732)) - @purvanshjoshi
 ### Dependency Updates & Maintenance
 
+- Delete dead code found in the v1.1.0 audit ([#740](https://github.com/PxA-Labs/AutoMaintainer/pull/740)) (closes [#731](https://github.com/PxA-Labs/AutoMaintainer/issues/731)) - @purvanshjoshi
 - **release**: Cut 1.1.0 and point the changelog compare links at the newest version ([#714](https://github.com/PxA-Labs/AutoMaintainer/pull/714)) - @purvanshjoshi
 
 ## [1.1.0] - 2026-12-31
