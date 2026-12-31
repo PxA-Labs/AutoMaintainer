@@ -30,13 +30,23 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 # so a stuck task can't hold the repo lock past its own timeout.
 LOCK_TTL_SECONDS = int(os.getenv("REPO_LOCK_TTL_SECONDS", "1800"))
 
+# Only short commands (SET/GET/EVAL/DEL) go through this client, so a
+# timeout never cuts off a legitimate wait; it stops a hung Redis from
+# holding a thread forever (#742).
+_REDIS_TIMEOUT_SECONDS = 5
+
 _redis_client = None
 
 
 def get_redis_client():
     global _redis_client
     if _redis_client is None:
-        _redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+        _redis_client = redis.Redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_timeout=_REDIS_TIMEOUT_SECONDS,
+            socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
+        )
     return _redis_client
 
 

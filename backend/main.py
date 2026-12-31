@@ -43,6 +43,19 @@ from urllib.parse import urlsplit
 # Celery integration
 from celery_app import celery_app, redis_configured
 from tasks import run_agent_loop_task, cancel_run_task, cleanup_stale_runs
+
+# API process only (workers never import main): bound the Celery calls the
+# routes make (/start publishes, /status reads a result) so a hung Redis
+# fails them in seconds instead of holding a thread forever (#742). The
+# workers keep Celery's defaults for their long broker waits.
+_API_REDIS_TIMEOUT_SECONDS = 5
+celery_app.conf.broker_transport_options = {
+    **celery_app.conf.broker_transport_options,
+    "socket_timeout": _API_REDIS_TIMEOUT_SECONDS,
+    "socket_connect_timeout": _API_REDIS_TIMEOUT_SECONDS,
+}
+celery_app.conf.redis_socket_timeout = _API_REDIS_TIMEOUT_SECONDS
+celery_app.conf.redis_socket_connect_timeout = _API_REDIS_TIMEOUT_SECONDS
 from github_app import (
     SETUP_STATE_TTL_SECONDS,
     SetupStateError,
