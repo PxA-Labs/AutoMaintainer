@@ -178,6 +178,31 @@ async def test_over_limit_change_is_a_draft_for_a_human_under_every_policy(
     assert checkpoint["change_limit_violations"]
 
 
+async def test_over_limit_change_without_draft_support_opens_a_held_pr(
+    world, monkeypatch
+):
+    # #728: GitHub refuses draft PRs on some plans with a 422.
+    monkeypatch.setenv("MERGE_POLICY", "auto")
+    monkeypatch.setenv("CHANGE_LIMIT_MAX_LINES", "1")
+    create_pull = world.repo.create_pull
+
+    def no_drafts(*a, draft=False, **k):
+        if draft:
+            raise GithubException(
+                422, {"message": "Draft pull requests are not supported"}
+            )
+        return create_pull(*a, **k)
+
+    monkeypatch.setattr(world.repo, "create_pull", no_drafts)
+
+    result = await _run()
+
+    (pr,) = world.repo.pulls
+    assert [label.name for label in pr.labels] == [change_limits.NEEDS_HUMAN_LABEL]
+    assert pr.merged is False and world.repo.merges == 0
+    assert result["merge_status"] == "awaiting_human_review"
+
+
 @pytest.mark.parametrize("policy", ["human", "ci", "auto"])
 async def test_conftest_change_is_never_committed_by_default(
     world, monkeypatch, policy
