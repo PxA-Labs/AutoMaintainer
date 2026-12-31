@@ -16,3 +16,12 @@ def test_sync_repositories_runs_once_every_six_hours():
     # crontab(hour="*/6") alone defaults minute to "*": 60 firings per hour.
     assert schedule.minute == {0}
     assert schedule.hour == {0, 6, 12, 18}
+
+
+def test_five_minute_entries_expire_before_the_next_one_is_queued():
+    # A backlog queued while workers were busy must not run back to back (#722).
+    pytest.importorskip("celery")
+    from celery_app import celery_app
+
+    for name in ("cleanup-stale-runs", "process-webhook-events"):
+        assert celery_app.conf.beat_schedule[name]["options"]["expires"] < 300, name

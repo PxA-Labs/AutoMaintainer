@@ -162,6 +162,8 @@ celery_app.conf.update(
         "cleanup-stale-runs": {
             "task": "tasks.cleanup_stale_runs",
             "schedule": crontab(minute="*/5"),  # Every 5 minutes
+            # Drop a copy not started before the next one is due.
+            "options": {"expires": 240},
         },
         "sync-repositories": {
             "task": "tasks.sync_repositories",
@@ -173,6 +175,7 @@ celery_app.conf.update(
         "process-webhook-events": {
             "task": "webhook_processor.process_webhook_events",
             "schedule": crontab(minute="*/5"),
+            "options": {"expires": 240},
         },
     },
     # Monitoring

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # End-to-end smoke test of the docker compose topology (#396).
 #
-# Builds the image, starts api + worker + beat + redis from docker-compose.yml
-# plus a test-only override (scripts/compose-smoke/compose.smoke.yml) that adds
-# an in-memory fake of Supabase's REST API and turns on the dev auth bypass,
-# then checks, in order:
+# Builds the image, starts api + worker + maintenance-worker + beat + redis
+# from docker-compose.yml plus a test-only override
+# (scripts/compose-smoke/compose.smoke.yml) that adds an in-memory fake of
+# Supabase's REST API and turns on the dev auth bypass, then checks, in order:
 #
 #   1. GET /healthz answers 200 (the API is up).
 #   2. The Celery worker answers a ping (worker <-> Redis).
