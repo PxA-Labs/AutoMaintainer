@@ -224,6 +224,7 @@ def test_default_denylist_leaves_similar_names_alone(path):
         ("a/x/y/b.py", "a/**/b.py", True),
         ("a/x/y/b.py", "a/**", True),
         ("b/x.py", "a/**", False),
+        ("vendor/lib.py", "vendor/", True),  # a trailing "/" is "/**"
         ("a/b.py", "/a/b.py", True),  # a leading "/" is the repository root
         ("ab.py", "a?.py", True),
         ("a/b.py", "a?b.py", False),  # "?" does not match "/"

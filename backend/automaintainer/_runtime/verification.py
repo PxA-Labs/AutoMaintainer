@@ -246,7 +246,10 @@ PYTEST_LAUNCHER = (
 
 
 def _has_pytest_config(repo_dir: Path) -> bool:
-    if (repo_dir / "pytest.ini").is_file() or (repo_dir / "tests").is_dir():
+    if (repo_dir / "pytest.ini").is_file():
+        return True
+    # A JS repo has a tests/ folder too; only Python files make it pytest's.
+    if (repo_dir / "tests").is_dir() and any((repo_dir / "tests").rglob("*.py")):
         return True
     pyproject = repo_dir / "pyproject.toml"
     if pyproject.is_file():

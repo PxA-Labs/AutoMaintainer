@@ -277,9 +277,9 @@ timeout_seconds: 600                              # optional
 
 Without the file, the command is detected, first match wins:
 
-1. **pytest**, when there is a `tests/` directory, a `pytest.ini`, a
-   `[tool.pytest...]` table in `pyproject.toml`, or `[tool:pytest]` in
-   `setup.cfg`: `<VERIFY_PYTHON> -P -c <launcher> -q`, where the launcher
+1. **pytest**, when there is a `tests/` directory holding `.py` files, a
+   `pytest.ini`, a `[tool.pytest...]` table in `pyproject.toml`, or
+   `[tool:pytest]` in `setup.cfg`: `<VERIFY_PYTHON> -P -c <launcher> -q`, where the launcher
    appends the repository root to the **end** of `sys.path` and runs
    pytest. Under plain `python -m pytest` the root comes first, so a root
    module named after anything pytest imports (`pytest.py`, `pluggy.py`, or

@@ -96,6 +96,14 @@ def test_detects_npm_test_but_not_the_npm_init_placeholder(tmp_path):
     assert verification.detect_test_plan(placeholder) is None
 
 
+def test_js_tests_dir_is_not_pytest(tmp_path):
+    repo = _write(
+        tmp_path,
+        {"package.json": '{"scripts": {"test": "jest"}}', "tests/a.test.js": ""},
+    )
+    assert verification.detect_test_plan(repo).source == "npm"
+
+
 def test_no_tests_detected(tmp_path):
     _write(tmp_path, {"README.md": "hi", "pyproject.toml": "[project]\nname='x'\n"})
     assert verification.detect_test_plan(tmp_path) is None
