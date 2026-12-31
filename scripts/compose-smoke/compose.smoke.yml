@@ -48,6 +48,13 @@ services:
       fake-supabase:
         condition: service_healthy
 
+  maintenance-worker:
+    env_file: !reset []
+    environment: *smoke-env
+    depends_on:
+      fake-supabase:
+        condition: service_healthy
+
   beat:
     env_file: !reset []
     environment: *smoke-env

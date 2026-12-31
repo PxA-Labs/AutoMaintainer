@@ -190,6 +190,41 @@ def test_transient_error_before_side_effects_is_retried(fake_run, monkeypatch):
     assert fake_run.updates == []
 
 
+def test_transient_retries_are_counted_apart_from_lock_waits(fake_run, monkeypatch):
+    err = redis.exceptions.ConnectionError("connection refused")
+
+    def boom(*a, **k):
+        raise err
+
+    monkeypatch.setattr(tasks, "acquire_repo_lock", boom)
+
+    # After 3 lock waits, a first transient error still retries.
+    task = FakeTask(retries=3)
+    with pytest.raises(_Retry):
+        tasks._execute_agent_run(task, **RUN_KWARGS)
+    call = task.retry_calls[0]
+    assert call["max_retries"] > task.request.retries
+    assert call["args"] == ()
+    assert call["kwargs"] == {
+        **RUN_KWARGS,
+        "target_issue_number": None,
+        "mode": "autonomous",
+        "trigger_login": None,
+        "trigger_source": None,
+        "trigger_github_id": None,
+        "transient_retries": 1,
+    }
+
+    # Once the transient retries run out, the run is marked failed.
+    task = FakeTask(retries=4)
+    with pytest.raises(redis.exceptions.ConnectionError):
+        tasks._execute_agent_run(
+            task, **RUN_KWARGS, transient_retries=tasks.TRANSIENT_MAX_RETRIES
+        )
+    assert task.retry_calls == []
+    assert fake_run.statuses["run-1"] == "failed"
+
+
 # --- redelivery idempotency ---------------------------------------------------
 
 

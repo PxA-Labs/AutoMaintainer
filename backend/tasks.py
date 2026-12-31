@@ -279,6 +279,7 @@ def run_agent_loop_task(
     trigger_login: Optional[str] = None,
     trigger_source: Optional[str] = None,
     trigger_github_id: Optional[int] = None,
+    transient_retries: int = 0,
 ):
     """
     Celery task to run the agent loop.
@@ -303,6 +304,7 @@ def run_agent_loop_task(
         trigger_login=trigger_login,
         trigger_source=trigger_source,
         trigger_github_id=trigger_github_id,
+        transient_retries=transient_retries,
     )
 
 
@@ -319,6 +321,7 @@ def _execute_agent_run(
     trigger_login: Optional[str] = None,
     trigger_source: Optional[str] = None,
     trigger_github_id: Optional[int] = None,
+    transient_retries: int = 0,
 ):
     """
     Body of run_agent_loop_task. Takes the bound Celery task explicitly so
@@ -344,10 +347,33 @@ def _execute_agent_run(
         lock_acquired = acquire_repo_lock(repository_id, run_id)
     except TRANSIENT_INFRA_ERRORS as e:
         logger.warning(f"Transient error before run {run_id} started: {e!r}")
+        if transient_retries >= TRANSIENT_MAX_RETRIES:
+            asyncio.run(
+                update_run_status(
+                    run_id, "failed", error_message=f"Infrastructure error: {e!r}"
+                )
+            )
+            raise
+        # Counted apart from lock waits, which share Celery's request.retries.
         raise task.retry(
             exc=e,
-            countdown=min(30 * 2**task.request.retries, 300),
-            max_retries=TRANSIENT_MAX_RETRIES,
+            countdown=min(30 * 2**transient_retries, 300),
+            max_retries=LOCK_WAIT_MAX_RETRIES + TRANSIENT_MAX_RETRIES,
+            args=(),  # every argument goes in kwargs; callers enqueue some positionally
+            kwargs=dict(
+                run_id=run_id,
+                repo_name=repo_name,
+                org_id=org_id,
+                user_id=user_id,
+                repository_id=repository_id,
+                github_installation_id=github_installation_id,
+                target_issue_number=target_issue_number,
+                mode=mode,
+                trigger_login=trigger_login,
+                trigger_source=trigger_source,
+                trigger_github_id=trigger_github_id,
+                transient_retries=transient_retries + 1,
+            ),
         )
 
     if not lock_acquired:

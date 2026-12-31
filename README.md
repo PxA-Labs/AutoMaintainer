@@ -89,7 +89,7 @@ measured on live models.
 
 ## Quickstart
 
-- **Run it**: follow [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md). `docker compose up --build` starts the API, a worker, beat and Redis. You still need Supabase, a Groq key and GitHub credentials.
+- **Run it**: follow [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md). `docker compose up --build` starts the API, an agent worker, a maintenance worker, beat and Redis. You still need Supabase, a Groq key and GitHub credentials.
 - **Develop it**: follow the setup below and [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ---
@@ -230,7 +230,7 @@ Read [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) before deploying. It covers th
 
 * **Frontend (Vercel):** Connect the repository to [Vercel](https://vercel.com) with the root directory set to `dashboard/`. It uses [`dashboard/vercel.json`](./dashboard/vercel.json) for the static export and security headers.
 * **Backend and workers (Render):** The [`render.yaml`](./render.yaml) blueprint builds the Docker image. It runs the API and the `agent_runs` worker together in one single-instance web service, plus a maintenance/beat worker and Redis. Render disks cannot be shared between services, so splitting them would break the IDE routes.
-* **Docker Compose:** `docker compose up --build` starts the API, worker, beat and Redis, with a shared workspace volume.
+* **Docker Compose:** `docker compose up --build` starts the API, agent and maintenance workers, beat and Redis, with a shared workspace volume.
 * **Container image (GHCR):** Published from `main` and release tags (linux/amd64). It runs as a non-root user with `ENVIRONMENT=production`:
   ```bash
   docker pull ghcr.io/pxa-labs/automaintainer:latest
