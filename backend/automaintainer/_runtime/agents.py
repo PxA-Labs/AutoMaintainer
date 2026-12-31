@@ -1617,7 +1617,7 @@ async def run_llm_with_tools(
             run_id, model, len(system_prompt) + len(user_prompt), estimated_tokens
         )
         reserved = reservation[0]
-        used = [0, 0]  # input and output tokens of the current attempt
+        used = [0, 0]  # input and output tokens, summed across retry attempts
 
         async with stdio_client(server_params) as (read, write):
             async with ClientSession(read, write) as session:
@@ -1649,7 +1649,6 @@ async def run_llm_with_tools(
 
                     final_res = None
                     start_t = time.time()
-                    used[:] = [0, 0]
 
                     async for chunk in agent.astream(
                         {
@@ -2635,23 +2634,15 @@ async def brainstormer_node(state: AgentState):
                     },
                 }
             )
+        except PipelineAbortError:
+            raise
         except Exception as e:
-            new_logs.append(
-                {
-                    "agent": "System",
-                    "msg": f"Failed to create Issue: {str(e)}",
-                }
-            )
-            if run_id:
-                await emit_event(
-                    ErrorEvent(
-                        run_id=run_id,
-                        phase=AgentPhase.BRAINSTORMER,
-                        error_code="CREATE_ISSUE_FAILED",
-                        message=f"Failed to create Issue: {str(e)}",
-                        fatal=False,
-                    )
-                )
+            # Nothing downstream works without an issue.
+            raise PipelineAbortError(
+                "CREATE_ISSUE_FAILED",
+                f"Failed to create Issue: {e}",
+                AgentPhase.BRAINSTORMER,
+            ) from e
 
     new_logs.append({"type": "ui_update", "agentStatus": {"Visionary": "idle"}})
     return {
@@ -3463,13 +3454,19 @@ async def implementer_node(state: AgentState):
                 )
                 extra["draft"] = True
             github_guard.check_write(github_guard.CREATE_PULL)
-            pr = gh_repo.create_pull(
+            pull = dict(
                 title=f"Implement Issue #{issue_number}",
                 body=body,
                 head=branch_name,
                 base=default_branch,
-                **extra,
             )
+            try:
+                pr = gh_repo.create_pull(**pull, **extra)
+            except GithubException as e:
+                if e.status != 422 or not extra:
+                    raise
+                # No draft PRs on this repo: needs-human and the merge gate still hold it.
+                pr = gh_repo.create_pull(**pull)
             verb = "Created"
         pr_number = pr.number
         if violations:
