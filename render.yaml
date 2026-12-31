@@ -68,7 +68,7 @@ services:
       - key: ENVIRONMENT
         value: "production"
       - key: CELERY_QUEUES
-        value: "agent_runs"
+        value: "agent_runs,rag_indexing"
       - key: CELERY_CONCURRENCY
         value: "2"
       - key: SUPABASE_URL

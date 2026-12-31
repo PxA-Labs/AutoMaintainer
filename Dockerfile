@@ -131,7 +131,7 @@ RUN printf '%s\n' \
     '#!/bin/bash' \
     'set -u' \
     'trap "kill -TERM \$(jobs -p) 2>/dev/null" TERM INT' \
-    'celery -A celery_app worker -Q "${CELERY_QUEUES:-agent_runs}" -l info --concurrency="${CELERY_CONCURRENCY:-2}" &' \
+    'celery -A celery_app worker -Q "${CELERY_QUEUES:-agent_runs,rag_indexing}" -l info --concurrency="${CELERY_CONCURRENCY:-2}" &' \
     'uvicorn main:app --host 0.0.0.0 --port "${PORT:-7860}" &' \
     'wait -n' \
     'rc=$?' \
