@@ -20,9 +20,11 @@ def _supabase(existing=None):
     client = MagicMock()
     installations = MagicMock()
     installation_query = (
-        installations.select.return_value.eq.return_value.single.return_value
+        installations.select.return_value.eq.return_value.limit.return_value
     )
-    installation_query.execute.return_value = SimpleNamespace(data={"org_id": "org-1"})
+    installation_query.execute.return_value = SimpleNamespace(
+        data=[{"org_id": "org-1"}]
+    )
 
     events = MagicMock()
     duplicate_query = events.select.return_value.eq.return_value.limit.return_value
@@ -155,3 +157,34 @@ def test_webhook_endpoint_accepts_real_github_delivery(monkeypatch):
         "delivery_id": "delivery-http-1",
     }
     assert events.insert.call_args.args[0]["github_delivery_id"] == "delivery-http-1"
+
+
+def test_webhook_for_unregistered_installation_is_ignored(monkeypatch):
+    """No github_installations row: "ignored" with 200, not 500 (#719).
+
+    The double raises like postgrest-py when ``.single()`` matches no row.
+    """
+    from fastapi.testclient import TestClient
+
+    import agents
+    import main
+    from test_missing_rows import supabase_with
+
+    body = json.dumps({"action": "created", "installation": {"id": 99}}).encode()
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", SECRET)
+    monkeypatch.setattr(github_app, "GITHUB_WEBHOOK_SECRET", SECRET)
+    monkeypatch.setattr(agents, "supabase", supabase_with({}), raising=False)
+
+    response = TestClient(main.app).post(
+        "/webhooks/github",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "installation",
+            "X-GitHub-Delivery": "delivery-unregistered",
+            "X-Hub-Signature-256": _signature(body),
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "ignored"
