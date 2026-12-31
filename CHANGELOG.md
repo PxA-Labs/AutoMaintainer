@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 
+- **api**: Ignore unregistered-installation webhooks, take Celery calls off the event loop, stop IDE search at 100 matches ([#737](https://github.com/PxA-Labs/AutoMaintainer/pull/737)) (closes [#719](https://github.com/PxA-Labs/AutoMaintainer/issues/719), [#727](https://github.com/PxA-Labs/AutoMaintainer/issues/727), [#730](https://github.com/PxA-Labs/AutoMaintainer/issues/730)) - @purvanshjoshi
 - **admin**: Count org_health rows once and chart usage per day ([#736](https://github.com/PxA-Labs/AutoMaintainer/pull/736)) (closes [#723](https://github.com/PxA-Labs/AutoMaintainer/issues/723), [#724](https://github.com/PxA-Labs/AutoMaintainer/issues/724)) - @purvanshjoshi
 - **runtime**: Detect JS tests/ folders as npm, match 'vendor/' deny globs, refuse SANDBOX_USER=00 ([#735](https://github.com/PxA-Labs/AutoMaintainer/pull/735)) (closes [#720](https://github.com/PxA-Labs/AutoMaintainer/issues/720), [#729](https://github.com/PxA-Labs/AutoMaintainer/issues/729)) - @purvanshjoshi
 - **dashboard**: Stage every IDE delete and load complete run log history ([#734](https://github.com/PxA-Labs/AutoMaintainer/pull/734)) (closes [#725](https://github.com/PxA-Labs/AutoMaintainer/issues/725), [#726](https://github.com/PxA-Labs/AutoMaintainer/issues/726)) - @purvanshjoshi
