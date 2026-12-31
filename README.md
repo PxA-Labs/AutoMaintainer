@@ -153,7 +153,7 @@ uv run uvicorn main:app --reload --port 8000
 Agent runs are executed by a Celery worker. Without one, runs stay `queued`:
 ```bash
 cd backend
-uv run celery -A celery_app worker -Q agent_runs,maintenance,github_sync -l info
+uv run celery -A celery_app worker -Q agent_runs,rag_indexing,maintenance,github_sync -l info
 ```
 
 No `requirements.txt` is committed; run `bash scripts/export-backend-requirements.sh` if a tool needs one. See [CONTRIBUTING.md](./CONTRIBUTING.md#4-managing-backend-dependencies) for adding or upgrading dependencies.

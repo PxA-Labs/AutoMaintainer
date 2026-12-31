@@ -135,7 +135,7 @@ def test_a_broken_broker_never_breaks_the_run(monkeypatch, caplog):
 def test_the_check_task_goes_to_the_maintenance_queue():
     task = rag_tasks.ensure_repository_indexed_task
     assert task.name == "rag_tasks.ensure_repository_indexed_task"
-    assert task.queue == "maintenance"
+    assert task.queue == "rag_indexing"
 
 
 # --- ensure_repository_indexed -----------------------------------------------------------

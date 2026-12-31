@@ -46,7 +46,7 @@ flowchart LR
 
     subgraph backend["Backend (Python)"]
         api["API<br/>FastAPI, main.py"]
-        worker["Agent worker<br/>Celery -Q agent_runs"]
+        worker["Agent worker<br/>Celery -Q agent_runs,rag_indexing"]
         maint["Maintenance worker and beat<br/>Celery -Q maintenance,github_sync"]
         ws[("Workspace dir<br/>repository clones")]
         gitnexus["GitNexus CLI and MCP<br/>local subprocess"]

@@ -140,6 +140,8 @@ celery_app.conf.update(
     task_queues=(
         Queue("agent_runs", routing_key="agent_runs"),
         Queue("maintenance", routing_key="maintenance"),
+        # RAG indexing is long (clone + embeddings): kept off maintenance (#743).
+        Queue("rag_indexing", routing_key="rag_indexing"),
         Queue("github_sync", routing_key="github_sync"),
         Queue("default", routing_key="default"),
     ),
