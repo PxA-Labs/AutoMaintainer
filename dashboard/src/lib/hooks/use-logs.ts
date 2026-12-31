@@ -74,6 +74,7 @@ export function useLogs(activeRunId: string | null) {
     setAgentStatus({ ...DEFAULT_AGENT_STATUS });
 
     let isReplaying = true;
+    let historyRequested = false;
     const realtimeBuffer: any[] = [];
     const processedLogIds = new Set<string>();
 
@@ -146,30 +147,40 @@ export function useLogs(activeRunId: string | null) {
 
     const fetchHistory = async () => {
       try {
-        const { data, error } = await supabase
-          .from("logs")
-          .select("*")
-          .eq("run_id", activeRunId)
-          .order("created_at", { ascending: true });
+        // Page through the whole history: the API returns at most 1000 rows
+        // per request, and tokensUsed needs every ui_update row.
+        const PAGE = 1000;
+        const data: any[] = [];
+        for (;;) {
+          const { data: page, error } = await supabase
+            .from("logs")
+            .select("*")
+            .eq("run_id", activeRunId)
+            .order("created_at", { ascending: true })
+            .order("id", { ascending: true })
+            .range(data.length, data.length + PAGE - 1);
 
-        if (!isMounted) return;
+          if (!isMounted) return;
 
-        if (error) {
-          console.error("Error fetching historical logs:", error);
-          setLogs((prev) =>
-            appendCapped(prev, [
-              {
-                time: new Date().toLocaleTimeString(),
-                agent: "System",
-                msg: `Failed to load historical logs: ${error.message || String(error)}`,
-                color: "text-red-400",
-              },
-            ])
-          );
-          return;
+          if (error) {
+            console.error("Error fetching historical logs:", error);
+            setLogs((prev) =>
+              appendCapped(prev, [
+                {
+                  time: new Date().toLocaleTimeString(),
+                  agent: "System",
+                  msg: `Failed to load historical logs: ${error.message || String(error)}`,
+                  color: "text-red-400",
+                },
+              ])
+            );
+            return;
+          }
+          data.push(...(page ?? []));
+          if (!page || page.length < PAGE) break;
         }
 
-        if (data && data.length > 0) {
+        if (data.length > 0) {
           const accumulator = {
             historyLogs: [] as LogEntry[],
             historyTokens: 0,
@@ -218,7 +229,6 @@ export function useLogs(activeRunId: string | null) {
         }
       }
     };
-    fetchHistory();
 
     const channel = supabase
       .channel(`logs_${activeRunId}`)
@@ -245,6 +255,13 @@ export function useLogs(activeRunId: string | null) {
           console.log(
             `Subscribed to Supabase Realtime for run ${activeRunId}`
           );
+        }
+        // Load history once inserts are being delivered, so no row falls
+        // between the two (the buffer and id dedupe cover the overlap). An
+        // error or timeout status still loads it, just without live rows.
+        if (!historyRequested) {
+          historyRequested = true;
+          fetchHistory();
         }
       });
 

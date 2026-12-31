@@ -1,26 +1,41 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Fake Supabase client: history query resolves empty, and the realtime
-// postgres_changes callback is captured so the test can push rows.
-const realtime: { push?: (row: any) => void } = {};
+// Fake Supabase client: the history query reads `db` (capped at 1000 rows per
+// request, like PostgREST's max_rows), and the realtime callbacks are captured
+// so the test can report a channel status and push rows.
+const db: any[] = [];
+const realtime: { push?: (row: any) => void; status?: (s: string) => void } = {};
 const client = {
-  from: () => ({
-    select: () => ({
-      eq: () => ({
-        order: () => Promise.resolve({ data: [], error: null }),
-      }),
-    }),
-  }),
+  from: () => {
+    let from = 0;
+    let to = 999;
+    const q: any = {
+      select: () => q,
+      eq: () => q,
+      order: () => q,
+      range: (a: number, b: number) => {
+        from = a;
+        to = Math.min(b, a + 999);
+        return q;
+      },
+      then: (resolve: (r: unknown) => void) =>
+        resolve({ data: db.slice(from, to + 1), error: null }),
+    };
+    return q;
+  },
   channel: () => {
     const ch: any = {
       on: (_type: string, _filter: unknown, cb: (p: any) => void) => {
         realtime.push = (row) => cb({ new: row });
         return ch;
       },
-      subscribe: () => ch,
+      subscribe: (cb: (s: string) => void) => {
+        realtime.status = cb;
+        return ch;
+      },
     };
     return ch;
   },
@@ -32,11 +47,17 @@ import { useLogs } from "@/lib/hooks/use-logs";
 import { MAX_ACTIVITY_ENTRIES, MAX_LOG_ENTRIES } from "@/lib/logs";
 
 describe("useLogs", () => {
+  beforeEach(() => {
+    db.length = 0;
+    realtime.push = undefined;
+    realtime.status = undefined;
+  });
+
   it("caps realtime logs and activity", async () => {
     const { result } = renderHook(() => useLogs("run-1"));
     await waitFor(() => expect(realtime.push).toBeDefined());
     // Let the (empty) history replay finish so rows are applied, not buffered.
-    await act(async () => {});
+    await act(async () => realtime.status!("SUBSCRIBED"));
 
     const total = MAX_LOG_ENTRIES + 500;
     await act(async () => {
@@ -56,7 +77,7 @@ describe("useLogs", () => {
   it("labels ErrorEvent rows by code and marks non-fatal ones as warnings", async () => {
     const { result } = renderHook(() => useLogs("run-2"));
     await waitFor(() => expect(realtime.push).toBeDefined());
-    await act(async () => {});
+    await act(async () => realtime.status!("SUBSCRIBED"));
 
     await act(async () => {
       realtime.push!({
@@ -85,6 +106,20 @@ describe("useLogs", () => {
       msg: "Unrecognised error [SOMETHING_NEW]: boom",
       color: "text-red-400",
     });
+  });
+
+  it("loads all history, including rows written before the channel was ready (#726)", async () => {
+    for (let i = 0; i < 1000; i++) db.push({ id: `h${i}`, log_type: "log", message: `old ${i}` });
+    const { result } = renderHook(() => useLogs("run-3"));
+    await waitFor(() => expect(realtime.status).toBeDefined());
+
+    db.push({ id: "late", log_type: "log", message: "written before SUBSCRIBED" });
+    await act(async () => realtime.status!("SUBSCRIBED"));
+
+    await waitFor(() =>
+      expect(result.current.logs.at(-1)?.msg).toBe("written before SUBSCRIBED")
+    );
+    expect(result.current.logs).toHaveLength(1 + 1001); // "Connecting..." + history
   });
 
   it("caps locally added logs", () => {
