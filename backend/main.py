@@ -2957,15 +2957,16 @@ async def get_admin_metrics(
             .execute()
         )
 
-        # Usage summary (last 30 days)
+        # Usage per day (last 30 days, today included)
+        days = [
+            (datetime.utcnow() - timedelta(days=i)).strftime("%Y-%m-%d")
+            for i in range(29, -1, -1)
+        ]
         usage_summary = await asyncio.to_thread(
-            lambda: sb.table("monthly_usage_summary")
+            lambda: sb.table("daily_usage_summary")
             .select("*")
             .eq("org_id", org_id)
-            .gte(
-                "month",
-                (datetime.utcnow().replace(day=1) - timedelta(days=30)).isoformat(),
-            )
+            .gte("day", days[0])
             .execute()
         )
 
@@ -3006,10 +3007,8 @@ async def get_admin_metrics(
 
         # Daily usage for last 30 days
         daily_usage = []
-        for i in range(30):
-            day = datetime.utcnow() - timedelta(days=i)
-            day_str = day.strftime("%Y-%m-%d")
-            day_data = [u for u in usage if u.get("month", "").startswith(day_str[:7])]
+        for day_str in days:
+            day_data = [u for u in usage if u.get("day") == day_str]
             day_tokens = sum(
                 u.get("total_quantity", 0)
                 for u in day_data
@@ -3019,7 +3018,6 @@ async def get_admin_metrics(
             daily_usage.append(
                 {"date": day_str, "tokens": day_tokens, "costCents": day_cost}
             )
-        daily_usage.reverse()
 
         # Plan distribution
         plan_dist = {}
