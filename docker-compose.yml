@@ -46,7 +46,7 @@ services:
 
   worker:
     <<: *app
-    # Agent runs only. Scale agent capacity with
+    # Agent runs and RAG indexing (both long). Scale agent capacity with
     # `docker compose up --scale worker=N` (all replicas share the volume).
     command:
       - celery
@@ -54,7 +54,7 @@ services:
       - celery_app
       - worker
       - -Q
-      - agent_runs
+      - agent_runs,rag_indexing
       - -l
       - info
       - --concurrency=2

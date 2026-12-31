@@ -473,4 +473,4 @@ def test_task_is_registered_with_the_worker_and_goes_to_the_maintenance_queue():
     assert "rag_tasks" in celery_app.conf.include
     celery_app.loader.import_default_modules()
     task = celery_app.tasks["rag_tasks.index_repository_task"]
-    assert task.queue == "maintenance"
+    assert task.queue == "rag_indexing"

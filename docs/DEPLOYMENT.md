@@ -54,7 +54,7 @@ Supabase (Postgres and Auth), GitHub and Groq are external services.
                 ▼               │                           │
  ┌──────────────────┐  ┌────────┴─────────────────┐         │
  │ Redis            │◄►│ Celery worker            │─────────┤
- │ broker / locks   │  │ -Q agent_runs            │──► GitHub, Groq
+ │ broker / locks   │  │-Q agent_runs,rag_indexing│──► GitHub, Groq
  └──────────────────┘  └──────────────────────────┘         │
           ▲            ┌──────────────────────────┐         │
           └───────────►│ Celery worker + beat     │─────────┘
@@ -386,7 +386,7 @@ The default command is not the launcher: without a reachable Redis the
 launcher's worker retries the broker and then exits, which takes the API down
 with it and would restart-loop a container meant to run the API alone.
 Periodic maintenance (stale-run cleanup, repo sync) also
-needs a beat process. On a single container, add `CELERY_QUEUES=agent_runs,maintenance,github_sync`
+needs a beat process. On a single container, add `CELERY_QUEUES=agent_runs,rag_indexing,maintenance,github_sync`
 and run `celery -A celery_app beat -s /tmp/celerybeat-schedule` somewhere, for
 example as a second Space.
 
@@ -834,7 +834,7 @@ All off unless set; only the worker acts on them. Details:
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `7860` (image) | HTTP port. Render injects its own. |
-| `CELERY_QUEUES` | `agent_runs` | Queues consumed by `automaintainer-api-and-worker`. |
+| `CELERY_QUEUES` | `agent_runs,rag_indexing` | Queues consumed by `automaintainer-api-and-worker`. |
 | `CELERY_CONCURRENCY` | `2` | Worker processes in `automaintainer-api-and-worker`. |
 | `CELERY_BROKER_POOL_LIMIT` | `10` | Broker connections per worker process. |
 | `REDIS_SSL_CERT_REQS` | `required` | TLS verification for `rediss://`. Keep it `required`. |
