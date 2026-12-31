@@ -29,6 +29,7 @@ the marker is removed and the property stays enforced.
 import importlib.util
 import os
 import uuid
+from decimal import Decimal
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -488,7 +489,13 @@ def test_members_read_only_their_own_org(db, table):
 
 
 @pytest.mark.parametrize(
-    "view", ["monthly_usage_summary", "org_health", "recent_runs_detailed"]
+    "view",
+    [
+        "daily_usage_summary",
+        "monthly_usage_summary",
+        "org_health",
+        "recent_runs_detailed",
+    ],
 )
 def test_views_show_only_own_org(db, view):
     with session(db, "authenticated", USER_A) as cur:
@@ -496,6 +503,32 @@ def test_views_show_only_own_org(db, view):
             sql.SQL("SELECT DISTINCT org_id::text FROM {}").format(sql.Identifier(view))
         )
         assert {uuid.UUID(r[0]) for r in cur.fetchall()} == {ORG_A}
+
+
+def test_org_health_counts_each_row_once(db):
+    # #723: the view joined members x repos x runs x usage, so one usage row
+    # was summed once per combination.
+    with session(db, "service_role") as cur:
+        cur.execute(
+            "INSERT INTO organization_members (org_id, user_id, role, joined_at)"
+            " VALUES (%s, %s, 'member', now())",
+            (str(ORG_A), str(USER_B)),
+        )
+        cur.execute(*_insert_row("repositories", TENANT_A, USER_A))
+        for _ in range(3):
+            cur.execute(*_insert_row("runs", TENANT_A, USER_A))
+        cur.execute("DELETE FROM usage_events WHERE org_id = %s", (str(ORG_A),))
+        cur.execute(
+            "INSERT INTO usage_events (org_id, event_type, estimated_cost_cents)"
+            " VALUES (%s, 'llm_tokens_consumed', 123)",
+            (str(ORG_A),),
+        )
+        cur.execute(
+            "SELECT member_count, repo_count, runs_24h, estimated_cost_30d_usd"
+            " FROM org_health WHERE org_id = %s",
+            (str(ORG_A),),
+        )
+        assert cur.fetchone() == (2, 2, 4, Decimal("1.23"))
 
 
 @pytest.mark.parametrize("table", sorted(TENANT_TABLES))
