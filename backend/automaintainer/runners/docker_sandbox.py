@@ -248,7 +248,8 @@ class DockerSandboxConfig:
         )
 
     def __post_init__(self) -> None:
-        if self.user.split(":")[0] == "0":
+        uid = self.user.split(":")[0]
+        if uid.isdigit() and int(uid) == 0:  # "00" is root too
             raise RunnerError("SANDBOX_USER must not be root (uid 0)")
 
 
