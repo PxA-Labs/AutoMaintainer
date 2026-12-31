@@ -155,3 +155,26 @@ async def test_non_404_github_errors_are_not_reported_as_missing(slow_github):
             "/repo/a/app/file", json={"file_path": "a.py", "content": "x"}
         )
     assert r.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_healthz_stays_responsive_during_slow_celery_status(monkeypatch):
+    """/status asks Celery (Redis) for the task state off the event loop (#727)."""
+    from test_missing_rows import supabase_with
+
+    run = {"id": "r", "org_id": "org-a", "status": "running", "celery_task_id": "t"}
+    monkeypatch.setattr(agents, "supabase", supabase_with({"runs": [run]}))
+    slow_result = MagicMock(ready=_slow(False))
+    monkeypatch.setattr(main.celery_app, "AsyncResult", lambda _id: slow_result)
+    app.dependency_overrides[main.get_org_id] = lambda: "org-a"
+    try:
+        async with _client() as client:
+            health, latency, response = await _health_latency_during(
+                client, client.get("/status/r")
+            )
+    finally:
+        app.dependency_overrides.pop(main.get_org_id, None)
+
+    assert response.status_code == 200, response.text
+    assert health.status_code == 200
+    assert latency < DELAY / 2, f"/healthz waited {latency:.2f}s on Redis"
