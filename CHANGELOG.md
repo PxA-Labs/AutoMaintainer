@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### CI/CD & Infrastructure
+
+- **db**: Also run the contract and RLS tests on pushes to main ([#732](https://github.com/PxA-Labs/AutoMaintainer/pull/732)) - @purvanshjoshi
 ### Dependency Updates & Maintenance
 
 - **release**: Cut 1.1.0 and point the changelog compare links at the newest version ([#714](https://github.com/PxA-Labs/AutoMaintainer/pull/714)) - @purvanshjoshi
