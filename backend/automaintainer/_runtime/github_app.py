@@ -1262,14 +1262,6 @@ def verify_webhook_signature(raw_body: bytes, signature_header: str) -> bool:
     return hmac.compare_digest(computed_sig, expected_sig)
 
 
-async def get_github_app_client() -> Github:
-    """Get a GitHub client authenticated as the App (for management operations)."""
-    integration = get_github_integration()
-    # App-level client for managing installations, etc.
-    jwt_token = generate_app_jwt()
-    return Github(jwt_token)
-
-
 # Export commonly used functions
 __all__ = [
     "get_github_integration",
@@ -1289,7 +1281,6 @@ __all__ = [
     "sync_installation_repositories",
     "handle_github_webhook",
     "WebhookSignatureError",
-    "get_github_app_client",
     "generate_app_jwt",
     "verify_webhook_signature",
 ]

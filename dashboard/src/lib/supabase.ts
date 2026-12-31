@@ -65,17 +65,6 @@ export const createBrowserClient = () => {
   });
 };
 
-// Server-side client (for API routes)
-export const createServerClient = () => {
-  const { supabaseUrl, supabaseAnonKey } = getRequiredConfig();
-  return createClient(supabaseUrl, supabaseAnonKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  });
-};
-
 // Export singleton browser client
 let browserClient: ReturnType<typeof createBrowserClient> | null = null;
 

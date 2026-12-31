@@ -666,7 +666,7 @@ async def _schedule_webhook_processing(
     The row is already persisted, so a failure to enqueue is logged rather
     than reported to GitHub: the periodic sweep processes pending rows.
     Without REDIS_URL there is no worker, so the event is processed in this
-    process after the response is sent, like tasks.start_agent_task does.
+    process after the response is sent.
     """
     if not redis_configured():
         background_tasks.add_task(_process_webhook_inline, sb, delivery_id)
@@ -2925,27 +2925,20 @@ async def get_admin_metrics(
     if not sb:
         raise HTTPException(status_code=503, detail="Database not configured")
 
-    # Check if user is admin
-    try:
-        is_admin = await asyncio.to_thread(
-            lambda: sb.rpc("user_is_org_admin", {"org_uuid": org_id}).execute()
-        )
-        if not is_admin.data:
-            raise HTTPException(status_code=403, detail="Admin privileges required")
-    except Exception:
-        # Fallback: check via organization_members
-        result = await asyncio.to_thread(
-            lambda: sb.table("organization_members")
-            .select("role")
-            .eq("org_id", org_id)
-            .eq("user_id", user_id)
-            .limit(1)
-            .maybe_single()
-            .execute()
-        )
-        member = _row_or_none(result)
-        if not member or member.get("role") not in ADMIN_ROLES:
-            raise HTTPException(status_code=403, detail="Admin privileges required")
+    # The service role has no auth.uid(), so the user_is_org_admin RPC cannot
+    # answer this; read the caller's role directly.
+    result = await asyncio.to_thread(
+        lambda: sb.table("organization_members")
+        .select("role")
+        .eq("org_id", org_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .maybe_single()
+        .execute()
+    )
+    member = _row_or_none(result)
+    if not member or member.get("role") not in ADMIN_ROLES:
+        raise HTTPException(status_code=403, detail="Admin privileges required")
 
     # Fetch metrics from database views
     try:

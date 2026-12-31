@@ -253,9 +253,7 @@ The webhook route itself only enqueues `process_webhook_events_task` on
 `github_sync`; that task queues the label's run on `agent_runs`. An issue has
 at most one queued, running or awaiting-review run (a unique index on `runs`):
 `/start` for such an issue answers `409` with `"code": "RUN_ALREADY_ACTIVE"`,
-and a label delivery is recorded as ignored. The helper
-`tasks.start_agent_task` enqueues without the worker check; nothing in the
-backend calls it, so a future caller must add the check. Redis
+and a label delivery is recorded as ignored. Redis
 itself keeps queued tasks (`appendonly yes`, `noeviction`) across restarts.
 Only `api` publishes a port; Redis is reachable only inside the Compose
 network.

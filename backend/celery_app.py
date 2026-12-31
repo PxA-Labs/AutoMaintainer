@@ -83,10 +83,8 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 def redis_configured() -> bool:
     """
     True only when a real REDIS_URL was provided via the environment.
-    Used by start_agent_task/cancel_agent_task in tasks.py to decide
-    between queuing through Celery and running inline -- the
-    "zero-overhead fallback for local single-process development"
-    acceptance criterion. We deliberately don't default this to the
+    Used to decide between queuing through Celery and running inline
+    (local single-process development). We deliberately don't default this to the
     localhost fallback URL above: an unset REDIS_URL should mean
     "no broker configured", not "assume localhost is running".
     """
