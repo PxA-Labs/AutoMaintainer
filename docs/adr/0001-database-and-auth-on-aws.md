@@ -1,17 +1,17 @@
 # ADR 0001: Move the database to Amazon RDS for PostgreSQL and sign-in to Amazon Cognito
 
-- **Status:** Proposed
-- **Date:** 2026-12-28
+- **Status:** Accepted
+- **Date:** 2026-12-28 (accepted 2026-12-31)
 - **Scope:** database, data access, authentication, realtime log streaming
 
 ## Context
 
-Hosting is moving to AWS: the dashboard to AWS Amplify, with backend hosting still to be decided. Google Cloud was removed in #665. Supabase currently provides four separate services:
+Hosting is decided: the dashboard is a static export served by **AWS Amplify Hosting** (#670), and the API, Celery workers and Redis run with docker compose on **one Google Cloud VM** (#667). The goal is to stop using Supabase and keep the data and sign-in on AWS, next to the dashboard. Supabase currently provides four separate services:
 
 | Supabase service | What depends on it today |
 |---|---|
-| **Postgres** | 13 tables (`organizations`, `organization_members`, `repositories`, `github_installations`, `runs`, `logs`, `usage_events`, `webhook_events`, `verification_results`, `merge_decisions`, `repository_merge_policy_changes`, `ide_sessions`, `code_chunks`), 8 migrations in `supabase/migrations/`, 34 row-level security (RLS) policies using `auth.uid()`, and pgvector (`code_chunks.embedding vector(768)`) |
-| **PostgREST client** (`supabase-py`) | 84 `.table(...)` calls and 3 `.rpc(...)` calls across 14 backend files, all with the service-role key |
+| **Postgres** | 14 tables (`organizations`, `organization_members`, `repositories`, `github_installations`, `runs`, `logs`, `usage_events`, `webhook_events`, `verification_results`, `merge_decisions`, `repository_merge_policy_changes`, `ide_sessions`, `code_chunks`, `pause_changes`), 12 migrations in `supabase/migrations/`, 38 row-level security (RLS) policies (11 uses of `auth.uid()` in them and their helper functions), and pgvector (`code_chunks.embedding vector(768)`) |
+| **PostgREST client** (`supabase-py`) | 80 `.table(...)` calls and 3 `.rpc(...)` calls across 12 backend files, all with the service-role key |
 | **Auth** | GitHub sign-in in the dashboard (17 call sites); the API verifies tokens with `supabase.auth.get_user` (`backend/main.py:309`, `:423`) |
 | **Realtime** | Live run logs: `dashboard/src/lib/hooks/use-logs.ts` subscribes to `postgres_changes` on `logs` |
 
@@ -26,9 +26,15 @@ All `user_id`-style columns (`organization_members.user_id`, `runs.user_id`, `in
 - Use one RDS for PostgreSQL 16 instance, the version CI already tests against (`ci-db.yml`). RDS for PostgreSQL supports the `pgvector` extension, so `code_chunks` and `match_code_chunks` keep working unchanged.
 - Keep the schema and the existing migration runner (`scripts/db-migrate`). Port only the Supabase-specific objects:
   - Replace `auth.uid()` (11 uses, in policies and the helper functions they call) with an application function, for example `app.current_user_id()`, that reads `current_setting('app.user_id', true)::uuid`.
-  - Replace the Supabase roles (`anon`, `authenticated`, `service_role`, 61 references) with three roles: a **migration role that owns every table**, and an API role and a worker role that own none. Postgres skips RLS for a table's owner, and no migration sets `FORCE ROW LEVEL SECURITY`, so the API must never connect as the owner.
+  - Replace the Supabase roles (`anon`, `authenticated`, `service_role`, 74 references in `supabase_schema.sql`) with three roles: a **migration role that owns every table**, and an API role and a worker role that own none. Postgres skips RLS for a table's owner, and no migration sets `FORCE ROW LEVEL SECURITY`, so the API must never connect as the owner.
   - Drop the `supabase_realtime` publication (see section 5) and the commented-out `auth.users` trigger.
-- **The database is not publicly reachable.** It lives in a private subnet, and only the backend reaches it. This makes the backend-hosting decision a prerequisite (see "Consequences").
+- **Network access: only the backend VM, only over TLS.** The backend runs on Google Cloud, outside any AWS network, so RDS cannot sit in a private subnet reachable only by the backend. Instead:
+  - the instance is publicly addressable, but its security group allows port 5432 **only from the VM's static external IP**; nothing else can open a connection;
+  - TLS is required on the server (`rds.force_ssl = 1`), and the backend connects with `sslmode=verify-full` and the RDS CA bundle;
+  - each role has its own generated password, kept in the VM's `backend/.env` (not in the repository);
+  - automated backups and deletion protection are on.
+
+  If the backend later moves into AWS, the instance moves to a private subnet and the public address is removed.
 
 ### 2. Data access: the API becomes the only database client
 
@@ -72,7 +78,8 @@ All `user_id`-style columns (`organization_members.user_id`, `runs.user_id`, `in
 
 **Negative and risks**
 - **Large change.** The backend data layer (14 files), API auth, the dashboard's sign-in and log streaming, and tests all change. This is several PRs, not one.
-- **Backend hosting becomes a blocker.** RDS should stay private, so the API and workers must run inside the same AWS network. Amplify Hosting serves the dashboard but cannot run FastAPI, Celery or Redis. Options include App Runner, ECS on Fargate and EC2, each with its own cost.
+- **Two clouds.** The backend (Google Cloud) reaches the database (AWS) over the internet. Each query pays a cross-cloud round trip, and outbound data is billed on both sides. That is acceptable at this project's load. The VM needs a **static external IP**, and the database is only as safe as that allow-list and TLS.
+- **Amplify Hosting serves only the dashboard.** It cannot run FastAPI, Celery or Redis, which stay on the VM.
 - **Cost.** Supabase has a free tier that covers this project today. RDS and Cognito are free only within AWS free-tier limits, and the RDS free tier is time-limited for new accounts. Estimate with the AWS pricing calculator before cutover.
 - **GitHub sign-in through Cognito** needs an adapter (section 4).
 - **Live logs** arrive by polling, a few seconds late, instead of being pushed by Supabase Realtime.
@@ -83,24 +90,22 @@ All `user_id`-style columns (`organization_members.user_id`, `runs.user_id`, `in
 |---|---|
 | **Amplify Data** (AppSync and DynamoDB) | Requires rewriting the data model, tenant isolation (no SQL RLS) and code search (no pgvector). Highest effort and risk. |
 | **Aurora PostgreSQL Serverless v2** | Same migration as RDS, but higher minimum cost for a project this size. Can be revisited if load grows. |
+| **Postgres in docker compose on the backend VM** | Free and fastest (no network hop), and the migration is the same. Not chosen because the goal is to keep the data on AWS, and backups, upgrades and disk space would be on us. Still the cheapest fallback if RDS cost is a problem. |
 | **Keep Supabase** | No migration work and a free tier, but it does not meet the goal of consolidating on AWS. |
 | **Keep Supabase Auth, move only the database** | Less change, but it splits identity and data across providers and keeps a Supabase dependency. |
 
 ## Implementation plan
 
-Each step is its own PR with its own tests:
+Five phases, each tracked by its own issue. Each phase is one or more PRs with their own tests, and the app keeps working on Supabase until phase 5:
 
-1. **Prototype GitHub sign-in through Cognito** (section 4) and decide the backend hosting. Both are prerequisites.
-2. **Port the schema:** an `app.current_user_id()` function, application roles, no Supabase objects. Run the RLS suite against plain Postgres 16 with pgvector.
-3. **Backend data-access module,** then migrate the 14 files from `supabase-py` to it, module by module behind the existing tests.
-4. **API endpoints for the dashboard's four direct reads.** Switch the dashboard to them.
-5. **Live logs:** the `GET /runs/{id}/logs` cursor endpoint, and polling in `use-logs.ts`.
-6. **Cognito auth:** Amplify Auth in the dashboard and JWKS verification in the API.
-7. **The `users` table, the GitHub-id export and the data-only copy script,** with a dry run against a copy.
-8. **Cutover,** then remove `supabase-py`, `supabase/` and the Supabase settings and docs.
+1. **Dashboard on Amplify Hosting. (#752).** Independent of the database; uses the build settings from #670.
+2. **Database on RDS and the backend off `supabase-py`. (#753).** Port the schema (`app.current_user_id()`, application roles, no Supabase objects) and run the RLS suite against plain Postgres 16 with pgvector. Then write a data-access module over `psycopg` and move the 12 backend files to it, module by module behind the existing tests. Add API endpoints for the dashboard's four direct reads, and switch the dashboard to them.
+3. **Sign-in on Cognito. (#754).** Prototype GitHub sign-in through Cognito first (section 4). Then add Amplify Auth in the dashboard and JWKS verification in the API, plus the `users` table and the trusted GitHub-id mapping.
+4. **Live logs from the API. (#755).** Add the `GET /runs/{id}/logs` cursor endpoint, and poll it in `use-logs.ts`.
+5. **Cutover and Supabase removal. (#756).** Dry-run the GitHub-id export and the data-only copy against a copy of the data. Then cut over in a maintenance window and keep Supabase read-only for the agreed period. Finally, remove `supabase-py`, `supabase/` and the Supabase settings and docs.
 
 ## Open questions
 
-- Which AWS service runs the API, the workers and Redis?
+- Which RDS instance class, and what monthly budget? (Estimate with the AWS pricing calculator; the free tier is time-limited.)
 - Which GitHub-to-Cognito approach: an OIDC wrapper or custom auth?
 - How long does Supabase stay available read-only after cutover?
