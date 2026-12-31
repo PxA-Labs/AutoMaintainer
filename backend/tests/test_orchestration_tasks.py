@@ -11,6 +11,7 @@ exercises the "fresh loop per delivery" path a Celery worker takes.
 """
 
 import os
+from datetime import datetime, timedelta, timezone
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -362,6 +363,32 @@ def test_cleanup_skips_runs_with_live_heartbeat(cleanup_env):
     assert cleanup_env.statuses["dead-run"] == "failed"
     # The live run keeps its lock.
     assert cleanup_env.redis.store.get(redis_locks._lock_key(1)) == "live-run"
+
+
+def test_cleanup_leaves_runs_still_waiting_in_the_queue(monkeypatch, fake_run):
+    # No queued run has a heartbeat; only one queued too long is stale (#716).
+    now = datetime.now(timezone.utc)
+    rows = [
+        {
+            "id": "waiting",
+            "org_id": "o",
+            "status": "queued",
+            "queued_at": (now - timedelta(minutes=15)).isoformat(),
+        },
+        {
+            "id": "abandoned",
+            "org_id": "o",
+            "status": "queued",
+            "queued_at": (now - timedelta(hours=3)).isoformat(),
+        },
+    ]
+    sb = MagicMock()
+    sb.table.side_effect = lambda name: _Query(rows)
+    monkeypatch.setattr(tasks, "get_supabase", lambda: sb)
+    monkeypatch.setattr(tasks, "is_heartbeat_alive", lambda rid: False)
+
+    assert _call_cleanup()["run_ids"] == ["abandoned"]
+    assert "waiting" not in fake_run.statuses
 
 
 def test_cleanup_revokes_task_and_releases_lock(cleanup_env):
