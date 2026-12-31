@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug Fixes
 
+- **dashboard**: Stage every IDE delete and load complete run log history ([#734](https://github.com/PxA-Labs/AutoMaintainer/pull/734)) (closes [#725](https://github.com/PxA-Labs/AutoMaintainer/issues/725), [#726](https://github.com/PxA-Labs/AutoMaintainer/issues/726)) - @purvanshjoshi
 - **tasks**: Don't reap queued runs as stale while they wait for a worker slot ([#733](https://github.com/PxA-Labs/AutoMaintainer/pull/733)) (closes [#716](https://github.com/PxA-Labs/AutoMaintainer/issues/716)) - @purvanshjoshi
 ### CI/CD & Infrastructure
 
