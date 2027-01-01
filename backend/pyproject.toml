@@ -32,7 +32,8 @@ dependencies = [
     # Capped below 2.0 to match langchain-mcp-adapters (0.3.2 requires
     # mcp<2.0.0). Lift the cap once an adapters release supports mcp 2.x.
     "mcp>=1.24,<2",
-    "langchain-mcp-adapters",
+    # 0.3.0 added load_mcp_tools(handle_tool_errors=...).
+    "langchain-mcp-adapters>=0.3.0",
     "tree-sitter",
     "tree-sitter-python",
     "tree-sitter-javascript",
@@ -95,6 +96,11 @@ dev = [
     # commit that also applies the new black style.
     "black==26.12.0",
     "flake8==7.5.0",
+]
+# Offline failure sweep of the tool agent (test_tool_agent_faults.py). Its own
+# group, so the app and the dev setup don't install it; agent-faults.yml does.
+agent-faults = [
+    "agentprobe-toolkit[langchain]>=1.12.0",
 ]
 
 [tool.uv]

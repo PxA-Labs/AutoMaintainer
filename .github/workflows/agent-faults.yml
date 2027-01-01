@@ -1,0 +1,62 @@
+name: Agent faults
+
+# Makes the tool agent's tool and model misbehave, offline, and checks that each
+# run still ends with a reply and costs no Groq key its health (#627). No API
+# keys. Informational: it is separate from Backend CI and is not meant to be a
+# required check.
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/agent-faults.yml'
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/agent-faults.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    name: Tool agent fault sweep (non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./backend
+    env:
+      UV_PYTHON: "3.11"
+      UV_PYTHON_DOWNLOADS: never
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.11"
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        # Keep in step with UV_VERSION in ci-backend.yml.
+        version: "0.13.8"
+        enable-cache: true
+        cache-dependency-glob: "backend/uv.lock"
+
+    - name: Install dependencies from uv.lock
+      run: |
+        uv sync --frozen --extra server --group agent-faults
+
+    - name: Sweep the tool agent
+      run: |
+        uv run --frozen --extra server --group agent-faults pytest -v test_tool_agent_faults.py
