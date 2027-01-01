@@ -150,8 +150,24 @@ def clean_env(monkeypatch):
     monkeypatch.delenv("AUTOMAINTAINER_MERGES_FROZEN", raising=False)
 
 
+def postgrest_pause_read(client):
+    """pause._read served from an in-memory PostgREST-style fake. The SQL
+    itself runs on PostgreSQL in tests/rls (test_pause_state_reads_postgres)."""
+    cols = "paused_at, pause_reason, merges_frozen_at"
+
+    def read(repository_id):
+        if client is None:
+            return None
+        query = client.table("repositories").select(f"{cols}, organizations({cols})")
+        data = query.eq("id", repository_id).limit(1).execute().data
+        return data[0] if data else {}
+
+    return read
+
+
 def use_db(monkeypatch, db):
-    monkeypatch.setattr(agents, "get_supabase", lambda: db)
+    monkeypatch.setattr(agents, "get_supabase", lambda: db)  # the rest of a run
+    monkeypatch.setattr(pause, "_read", postgrest_pause_read(db))
     return db
 
 

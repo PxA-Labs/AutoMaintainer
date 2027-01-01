@@ -4,24 +4,32 @@ A paused repository, organization or deployment starts no run and makes no
 GitHub write; a merge freeze stops only merges. The state is read at call time,
 never cached, so a pause made mid-run is seen at the run's next write.
 
-With no database or no repository id only the deployment flags apply, so
-engine runs without a database are unaffected.
+With no database (DATABASE_WORKER_URL unset) or no repository id only the
+deployment flags apply, so engine runs without a database are unaffected.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 from contextvars import ContextVar
 from typing import Optional
 
+from . import db
+
 logger = logging.getLogger("pause")  # legacy name, kept for log filters
 
 FROZEN = "merges are frozen"  # reason prefix: the guard maps it to MERGES_FROZEN
-_COLUMNS = "paused_at, pause_reason, merges_frozen_at"
-# One read: the repository row with its organization embedded (org_id is a
-# NOT NULL foreign key, so PostgREST returns the organization as an object).
-_SELECT = f"{_COLUMNS}, organizations({_COLUMNS})"
+# One read: the repository row with its organization as a nested object.
+_SELECT = """
+SELECT r.paused_at, r.pause_reason, r.merges_frozen_at,
+       json_build_object('paused_at', o.paused_at,
+                         'pause_reason', o.pause_reason,
+                         'merges_frozen_at', o.merges_frozen_at) AS organizations
+FROM repositories r JOIN organizations o ON o.id = r.org_id
+WHERE r.id = %s
+"""
 # The repository id of the run on this task; set by _run_pipeline.
 _run_scope: ContextVar[Optional[int]] = ContextVar("pause_run_scope", default=None)
 
@@ -48,10 +56,25 @@ def _reason(row: dict, what: str, for_merge: bool) -> Optional[str]:
     return None
 
 
-def _read(client, table: str, columns: str, key):
-    data = client.table(table).select(columns).eq("id", key).limit(1).execute().data
-    row = data[0] if isinstance(data, list) and data else None
-    return row if isinstance(row, dict) else {}
+@functools.lru_cache(maxsize=1)
+def _warn_no_database() -> None:
+    logger.warning(
+        "SUPABASE_URL is set but DATABASE_WORKER_URL is not: repository and"
+        " organization pauses are not enforced (see backend/.env.example)"
+    )
+
+
+def _read(repository_id: int) -> Optional[dict]:
+    """The repository's pause columns with its organization's ({} if no such
+    repository), or None when no database is configured."""
+    if not os.getenv("DATABASE_WORKER_URL"):
+        # shortcut: transition to RDS (ADR 0001); drop this warning at cutover
+        if os.getenv("SUPABASE_URL"):
+            _warn_no_database()
+        return None
+    with db.as_service() as cur:
+        cur.execute(_SELECT, (repository_id,))
+        return cur.fetchone() or {}
 
 
 def pause_state(
@@ -69,18 +92,15 @@ def pause_state(
         return f"{FROZEN} for the deployment"
     if repository_id is None:
         return None
-    from . import agents  # imported here: agents imports the guard, which imports this
-
-    client = agents.get_supabase()
-    if client is None:
-        return None
     try:
-        repo = _read(client, "repositories", _SELECT, repository_id)
+        repo = _read(repository_id)
     except Exception:
         if for_merge:
             logger.exception("pause state could not be read")
             return "pause state could not be read"
         raise
+    if repo is None:
+        return None
     if not repo:
         # A missing row says nothing about the organization's state: a merge
         # fails closed, anything else proceeds as before.
