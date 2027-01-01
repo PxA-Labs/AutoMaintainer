@@ -23,9 +23,10 @@ warnings.filterwarnings(
     "ignore", message=".*Accessing the.*attribute on the instance is deprecated.*"
 )
 from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.tools import ToolException
 from langgraph.graph import StateGraph, END
 from langchain_groq import ChatGroq
-from langgraph.prebuilt import create_react_agent
+from langgraph.prebuilt import ToolNode, create_react_agent
 import httpx
 from typing import TypedDict, Annotated, Literal, Optional, Union
 import asyncio
@@ -1558,6 +1559,23 @@ async def stream_inline_assist(
         yield f"data: {json.dumps({'error': str(e)})}\n\n"
 
 
+_TOOL_ERROR_MAX_CHARS = 300
+
+
+def _tool_error_message(error: Exception) -> str:
+    """
+    What the model is told when a tool fails.
+
+    MCP tools raise a ToolException for an error result, so its text is meant
+    for the model. Any other exception gives only its type: its text can hold
+    internal details, such as paths or URLs. The log gets the whole error.
+    """
+    logger.warning("Tool call failed", exc_info=error)
+    if isinstance(error, ToolException):
+        return f"Tool error: {str(error)[:_TOOL_ERROR_MAX_CHARS]}"
+    return f"Tool error: {type(error).__name__}"
+
+
 async def run_llm_with_tools(
     system_prompt: str, user_prompt: str, estimated_tokens: int = 3000
 ):
@@ -1607,7 +1625,8 @@ async def run_llm_with_tools(
         async with stdio_client(server_params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                tools = await load_mcp_tools(session)
+                # Raise MCP error results too, so _tool_error_message shortens them.
+                tools = await load_mcp_tools(session, handle_tool_errors=False)
 
                 # Use rate-limited LLM for tool execution
                 manager = await get_rate_limit_manager()
@@ -1630,7 +1649,12 @@ async def run_llm_with_tools(
                     else:
                         llm = llms[0]
 
-                    agent = create_react_agent(llm, tools=tools)
+                    # A tool error goes to the model as a message. Raised, it would
+                    # leave the loop and count against the API key (#627).
+                    agent = create_react_agent(
+                        llm,
+                        tools=ToolNode(tools, handle_tool_errors=_tool_error_message),
+                    )
 
                     final_res = None
                     start_t = time.time()
@@ -1647,12 +1671,11 @@ async def run_llm_with_tools(
                         run_id = current_run_id.get(None)
                         if "tools" in chunk and run_id:
                             for tm in chunk["tools"].get("messages", []):
-                                await broadcast_log(
-                                    {
-                                        "agent": "GitNexus",
-                                        "msg": f"Searched code graph using '{tm.name}'...",
-                                    }
-                                )
+                                if tm.status == "error":
+                                    msg = f"Code graph search using '{tm.name}' failed."
+                                else:
+                                    msg = f"Searched code graph using '{tm.name}'..."
+                                await broadcast_log({"agent": "GitNexus", "msg": msg})
                         if "agent" in chunk:
                             final_res = chunk["agent"]
                             messages = chunk["agent"].get("messages")
