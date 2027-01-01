@@ -37,7 +37,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SHIM_SQL = Path(__file__).with_name("supabase_shim.sql")
+BOOTSTRAP_SQL = REPO_ROOT / "scripts" / "db-migrate" / "postgres_bootstrap.sql"
 LEGACY_SQL = Path(__file__).with_name("legacy_schema_0147b09.sql")
 PROCEDURE = REPO_ROOT / "scripts" / "import-legacy-history.sql"
 
@@ -110,7 +110,7 @@ def legacy_database():
         conn.full_dsn = dsn
         conn.autocommit = True  # the legacy file has its own BEGIN/COMMIT
         with conn.cursor() as cur:
-            cur.execute(SHIM_SQL.read_text(encoding="utf-8"))
+            cur.execute(BOOTSTRAP_SQL.read_text(encoding="utf-8"))
             cur.execute(LEGACY_SQL.read_text(encoding="utf-8"))
             # The old worker stored the repository as typed, URL or not.
             cur.execute(
@@ -149,16 +149,12 @@ def legacy_database():
 def seed_tenants(conn, *, repo_in_a=True):
     """Orgs A (owner + member) and B (owner), each with an acme/widget repo."""
     with conn.cursor() as cur:
-        for user in (OWNER_A, MEMBER_A, OWNER_B):
-            cur.execute("INSERT INTO auth.users (id) VALUES (%s)", (user,))
         for org, owner, n, repo in (
             (ORG_A, OWNER_A, 1, REPO_A),
             (ORG_B, OWNER_B, 2, REPO_B),
         ):
             # on_org_created makes auth.uid() the owner.
-            cur.execute(
-                "SELECT set_config('request.jwt.claim.sub', %s, true)", (owner,)
-            )
+            cur.execute("SELECT set_config('app.user_id', %s, true)", (owner,))
             cur.execute(
                 "INSERT INTO organizations (id, name, slug) VALUES (%s, %s, %s)",
                 (org, f"org-{n}", f"org-{n}"),
@@ -189,7 +185,7 @@ def visible(conn, user, query):
     """Rows ``query`` returns to ``user`` through the API role."""
     with conn.cursor() as cur:
         cur.execute("SET LOCAL ROLE authenticated")
-        cur.execute("SELECT set_config('request.jwt.claim.sub', %s, true)", (user,))
+        cur.execute("SELECT set_config('app.user_id', %s, true)", (user,))
         cur.execute(query)
         rows = cur.fetchall()
     conn.rollback()
