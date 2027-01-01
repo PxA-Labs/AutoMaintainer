@@ -3,7 +3,7 @@
 Skipped unless DATABASE_URL_RLS_TEST is set; see test_rls_policies.py for the
 URL and .github/workflows/ci-db.yml for the CI job that runs it.
 
-Each test works on its own freshly created database (Supabase shim, then the
+Each test works on its own freshly created database (Postgres bootstrap, then the
 migrations through the runner, then one tenant's rows) and drops it at the
 end. They check the property every migration must keep: applying the
 migrations again -- through the runner, file by file, or as the generated
@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SHIM_SQL = Path(__file__).with_name("supabase_shim.sql")
+BOOTSTRAP_SQL = REPO_ROOT / "scripts" / "db-migrate" / "postgres_bootstrap.sql"
 SCHEMA_SQL = REPO_ROOT / "supabase_schema.sql"
 
 _spec = importlib.util.spec_from_file_location(
@@ -84,7 +84,7 @@ def _quiet(*_):
 
 @contextmanager
 def fresh_database(*, migrate=True):
-    """A connection to a new database with the shim (and the migrations)."""
+    """A connection to a new database with the bootstrap (and the migrations)."""
     if psycopg2 is None:
         pytest.fail(
             "psycopg2 is required for the RLS tests (uv sync --frozen --extra server --group dev)"
@@ -98,7 +98,7 @@ def fresh_database(*, migrate=True):
     try:
         conn = psycopg2.connect(make_dsn(DATABASE_URL, dbname=name))
         with conn.cursor() as cur:
-            cur.execute(SHIM_SQL.read_text(encoding="utf-8"))
+            cur.execute(BOOTSTRAP_SQL.read_text(encoding="utf-8"))
         conn.commit()
         if migrate:
             db_migrate.up(conn, MIGRATIONS, log=_quiet)
@@ -117,10 +117,7 @@ def fresh_database(*, migrate=True):
 
 def seed(conn):
     with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO auth.users (id, email) VALUES (%s, 'a@example.test')", (USER,)
-        )
-        cur.execute("SELECT set_config('request.jwt.claim.sub', %s, true)", (USER,))
+        cur.execute("SELECT set_config('app.user_id', %s, true)", (USER,))
         cur.execute(
             "INSERT INTO organizations (id, name, slug) VALUES (%s, 'a', 'a')", (ORG,)
         )

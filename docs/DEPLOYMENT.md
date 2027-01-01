@@ -104,11 +104,14 @@ Use one of these:
   `supabase db push`. If the CLI asks for `supabase/config.toml`, run
   `supabase init` once first. It keeps the existing `supabase/migrations`.
 - **`scripts/db-migrate`** works on a Supabase project through its direct
-  connection string, or on another PostgreSQL that provides the objects
-  Supabase does: the `anon`, `authenticated` and `service_role` roles and the
-  `auth` schema with `auth.uid()` and `auth.users` (the tests use the
-  stand-in `backend/tests/rls/supabase_shim.sql`). The migrations do not
-  create them, so on a plain PostgreSQL server the first `up` fails. It needs
+  connection string, or on a plain PostgreSQL 16 with pgvector (such as
+  Amazon RDS, ADR 0001). On plain PostgreSQL, first run
+  `scripts/db-migrate/postgres_bootstrap.sql` once, as the role that will run
+  the migrations: it creates what Supabase provides (the `anon`,
+  `authenticated` and `service_role` roles, `auth.uid()` and the default
+  grants) and the `automaintainer_api` and `automaintainer_worker` login
+  roles. Its header explains how the API and the workers connect. The RLS
+  tests build their database the same way. It needs
   only psycopg2, which comes with the backend's `server` extra; without
   `--extra server`, `uv run` does not install it and the script stops with
   `psycopg2 is required`:

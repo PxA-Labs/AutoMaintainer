@@ -5,7 +5,7 @@ URL. The server must have the pgvector extension available (the
 ``pgvector/pgvector:pg16`` image, or Supabase itself): the migration creates
 it in the ``extensions`` schema, as Supabase recommends.
 
-Setup mirrors test_rls_policies.py: a fresh database, the Supabase shim, the
+Setup mirrors test_rls_policies.py: a fresh database, the Postgres bootstrap, the
 migrations through scripts/db-migrate, then two tenants (org A and org B)
 whose repositories hold chunks with *identical* embeddings, so any leak
 across tenants would show up as a top match.
@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SHIM_SQL = Path(__file__).with_name("supabase_shim.sql")
+BOOTSTRAP_SQL = REPO_ROOT / "scripts" / "db-migrate" / "postgres_bootstrap.sql"
 
 _spec = importlib.util.spec_from_file_location(
     "db_migrate", REPO_ROOT / "scripts" / "db-migrate" / "db_migrate.py"
@@ -66,9 +66,7 @@ def vec(*hot: int) -> str:
 
 
 def _set_user(cur, user_id):
-    cur.execute(
-        "SELECT set_config('request.jwt.claim.sub', %s, true)", (user_id or "",)
-    )
+    cur.execute("SELECT set_config('app.user_id', %s, true)", (user_id or "",))
 
 
 def _insert_chunk(cur, org, repo, path, content, embedding, commit="c1"):
@@ -83,10 +81,6 @@ def _insert_chunk(cur, org, repo, path, content, embedding, commit="c1"):
 def _seed(conn):
     with conn.cursor() as cur:
         for org, owner, installation, repos in TENANTS:
-            cur.execute(
-                "INSERT INTO auth.users (id, email) VALUES (%s, %s)",
-                (owner, f"{owner[:8]}@example.test"),
-            )
             _set_user(cur, owner)  # on_org_created makes the creator the owner
             slug = f"org-{owner[:4]}"
             cur.execute(
@@ -128,7 +122,7 @@ def db():
     try:
         conn = psycopg2.connect(make_dsn(DATABASE_URL, dbname=name))
         with conn.cursor() as cur:
-            cur.execute(SHIM_SQL.read_text(encoding="utf-8"))
+            cur.execute(BOOTSTRAP_SQL.read_text(encoding="utf-8"))
         conn.commit()
         db_migrate.up(conn, MIGRATIONS, log=lambda *_: None)
         _seed(conn)

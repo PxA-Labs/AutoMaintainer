@@ -10,16 +10,16 @@ postgres:16 service container, see .github/workflows/ci-db.yml). The suite
 never touches the database in the URL: it creates a fresh, uniquely named
 database on the same server, and drops it at the end.
 
-Setup: tests/rls/supabase_shim.sql (Supabase roles, default grants, auth.uid()
-and auth.users), then supabase/migrations applied by scripts/db-migrate (the
-runner deployments without the Supabase CLI use, #473), then two tenants:
+Setup: scripts/db-migrate/postgres_bootstrap.sql (the roles, default grants
+and auth.uid() that Supabase provides, as on RDS; ADR 0001), then
+supabase/migrations applied by scripts/db-migrate (#473), then two tenants:
 
     org A: owner USER_A, plus USER_C with a pending (not yet joined) invite
     org B: owner USER_B
 
 with one row per tenant table for each org. Each check runs in a transaction
-as role ``authenticated`` (or ``anon``) with request.jwt.claim.sub set to the
-user, exactly as PostgREST does, and is rolled back afterwards.
+as role ``authenticated`` (or ``anon``) with app.user_id set to the user, as
+the API does, and is rolled back afterwards.
 
 Tests marked ``xfail(strict=True)`` pin known defects in the schema: they
 fail today, and the strict marker turns them red once the schema is fixed so
@@ -51,7 +51,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SHIM_SQL = Path(__file__).with_name("supabase_shim.sql")
+BOOTSTRAP_SQL = REPO_ROOT / "scripts" / "db-migrate" / "postgres_bootstrap.sql"
 
 _spec = importlib.util.spec_from_file_location(
     "db_migrate", REPO_ROOT / "scripts" / "db-migrate" / "db_migrate.py"
@@ -248,22 +248,13 @@ def _insert_row(table: str, tenant: Tenant, user_id: uuid.UUID):
 
 def _set_user(cur, user_id):
     cur.execute(
-        "SELECT set_config('request.jwt.claim.sub', %s, true)",
+        "SELECT set_config('app.user_id', %s, true)",
         (str(user_id) if user_id else "",),
     )
 
 
 def _seed(conn):
     with conn.cursor() as cur:
-        for user_id, email in (
-            (USER_A, "a@example.test"),
-            (USER_B, "b@example.test"),
-            (USER_C, "c@example.test"),
-        ):
-            cur.execute(
-                "INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES (%s, %s, %s)",
-                (str(user_id), email, '{"full_name": "%s"}' % email.split("@")[0]),
-            )
         for tenant in (TENANT_A, TENANT_B):
             # on_org_created makes auth.uid() the owner, as when a signed-in
             # user creates an organisation.
@@ -349,7 +340,7 @@ def db():
                 " WHERE n.nspname = 'public'"
             )
             assert cur.fetchone()[0] == 0, "expected an empty database"
-            cur.execute(SHIM_SQL.read_text(encoding="utf-8"))
+            cur.execute(BOOTSTRAP_SQL.read_text(encoding="utf-8"))
         conn.commit()
         db_migrate.up(conn, MIGRATIONS, log=lambda *_: None)
         _seed(conn)
@@ -1353,3 +1344,46 @@ def test_clients_cannot_call_set_pause_state(db, role):
         assert _paused_at(cur, "repositories", "id", TENANT_A.repository_id) == [
             (False, False)
         ]
+
+
+# --- The login roles the API and the workers use on RDS (ADR 0001) ---------
+
+
+@contextmanager
+def login(db, user, role=None, user_id=None):
+    """A cursor on a new connection that logs in as ``user``, acting as
+    ``role`` (the connection option the backend sets), with app.user_id set
+    for the transaction as the API does per request."""
+    options = f"-c role={role}" if role else None
+    conn = psycopg2.connect(make_dsn(db.dsn, user=user, options=options))
+    try:
+        with conn.cursor() as cur:
+            if user_id:
+                cur.execute("SET LOCAL app.user_id = %s", (str(user_id),))
+            yield cur
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("table", sorted(TENANT_TABLES))
+def test_the_api_login_reads_only_the_callers_org(db, table):
+    for tenant in (TENANT_A, TENANT_B):
+        expected = {tenant.org_id} if table in CLIENT_READABLE_TABLES else set()
+        with login(db, "automaintainer_api", "authenticated", tenant.owner) as cur:
+            assert visible_orgs(cur, table) == expected, f"tenant {tenant.n}"
+    with login(db, "automaintainer_api", "authenticated") as cur:
+        assert visible_orgs(cur, table) == set()
+
+
+def test_the_api_login_alone_reads_nothing_and_cannot_become_the_service_role(db):
+    with login(db, "automaintainer_api") as cur:
+        with pytest.raises(psycopg2.errors.InsufficientPrivilege):
+            cur.execute("SELECT 1 FROM runs")
+    with login(db, "automaintainer_api", "authenticated") as cur:
+        with pytest.raises(psycopg2.errors.InsufficientPrivilege):
+            cur.execute("SET ROLE service_role")
+
+
+def test_the_worker_login_reads_every_org(db):
+    with login(db, "automaintainer_worker", "service_role") as cur:
+        assert visible_orgs(cur, "runs") == {ORG_A, ORG_B}

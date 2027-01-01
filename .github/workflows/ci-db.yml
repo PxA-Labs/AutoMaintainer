@@ -108,7 +108,7 @@ jobs:
         admin.cursor().execute("CREATE DATABASE db_migrate_cli")
         conn = psycopg2.connect(os.environ["PGURL"] + "/db_migrate_cli")
         with conn, conn.cursor() as cur:
-            cur.execute(open("tests/rls/supabase_shim.sql", encoding="utf-8").read())
+            cur.execute(open("../scripts/db-migrate/postgres_bootstrap.sql", encoding="utf-8").read())
         EOF
         export DATABASE_URL="$PGURL/db_migrate_cli"
         uv run --frozen python ../scripts/db-migrate up
