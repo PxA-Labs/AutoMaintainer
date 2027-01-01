@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Features
+
+- **logs**: Poll live run logs from the API instead of Supabase Realtime ([#757](https://github.com/PxA-Labs/AutoMaintainer/pull/757)) (closes [#755](https://github.com/PxA-Labs/AutoMaintainer/issues/755)) - @purvanshjoshi
 ### Bug Fixes
 
 - **redis**: Time out the API's Redis and Celery calls instead of hanging on a stuck Redis ([#751](https://github.com/PxA-Labs/AutoMaintainer/pull/751)) (closes [#742](https://github.com/PxA-Labs/AutoMaintainer/issues/742)) - @purvanshjoshi
