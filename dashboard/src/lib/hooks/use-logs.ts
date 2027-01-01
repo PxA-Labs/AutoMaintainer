@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { getBrowserClient } from "@/lib/supabase";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useAuth } from "@/lib/auth";
+import { getBackendUrl } from "@/lib/config";
 import type { LogEntry } from "./use-agent-run";
 import { appendCapped, prependCapped } from "@/lib/logs";
 import { formatRunErrorLog } from "@/lib/run-errors";
@@ -15,6 +16,11 @@ interface LogsState {
   activity: any[];
   agentStatus: Record<string, string>;
 }
+
+/** How often the run's new log rows are polled from GET /runs/{id}/logs. */
+export const LOG_POLL_MS = 2000;
+/** Rows per response; matches RUN_LOGS_PAGE in backend/main.py. */
+export const LOG_PAGE_SIZE = 500;
 
 const DEFAULT_AGENT_STATUS: Record<string, string> = {
   Architect: "idle",
@@ -54,12 +60,24 @@ export function useLogs(activeRunId: string | null) {
     setSystemHealth({ latency: 0, tokensUsed: 0 });
   }, []);
 
-  // Main realtime log subscription + history replay
+  // The token is read at each poll, so an hourly refresh does not restart
+  // (and reload) the log view.
+  const { session } = useAuth();
+  const token = session?.access_token ?? null;
+  const tokenRef = useRef(token);
   useEffect(() => {
-    if (!activeRunId) return;
+    tokenRef.current = token;
+  }, [token]);
+  const signedIn = token !== null;
 
-    const supabase = getBrowserClient();
+  // Poll GET /runs/{id}/logs: the whole history first, then new rows.
+  useEffect(() => {
+    if (!activeRunId || !signedIn) return;
+
     let isMounted = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cursor: string | null = null;
+    let failing = false;
     setSystemHealth({ latency: 0, tokensUsed: 0 });
     setLogs([
       {
@@ -73,205 +91,110 @@ export function useLogs(activeRunId: string | null) {
     setActivity([]);
     setAgentStatus({ ...DEFAULT_AGENT_STATUS });
 
-    let isReplaying = true;
-    let refetched = false;
-    const realtimeBuffer: any[] = [];
-    const processedLogIds = new Set<string>();
-
-    const processLogRow = (
-      row: any,
-      accumulator?: {
-        historyLogs: LogEntry[];
-        historyTokens: number;
-        lastLatency: number | null;
-      }
-    ) => {
-      if (!isMounted) return;
-      if (row.id && processedLogIds.has(row.id)) return;
-      if (row.id) processedLogIds.add(row.id);
-
-      if (row.log_type === "ui_update") {
-        const msgData = row.metadata || {};
-        if (msgData.systemHealth) {
-          if (accumulator) {
-            accumulator.historyTokens +=
-              msgData.systemHealth.tokensUsed || 0;
+    const processRows = (rows: any[]) => {
+      const newLogs: LogEntry[] = [];
+      let tokens = 0;
+      let latency: number | null = null;
+      for (const row of rows) {
+        if (row.log_type === "ui_update") {
+          const msgData = row.metadata || {};
+          if (msgData.systemHealth) {
+            tokens += msgData.systemHealth.tokensUsed || 0;
             if (
               msgData.systemHealth.latency !== undefined &&
               msgData.systemHealth.latency !== null
             ) {
-              accumulator.lastLatency = msgData.systemHealth.latency;
+              latency = msgData.systemHealth.latency;
             }
-          } else {
-            setSystemHealth((prev) => ({
-              latency: msgData.systemHealth.latency ?? prev.latency,
-              tokensUsed:
-                prev.tokensUsed + (msgData.systemHealth.tokensUsed || 0),
-            }));
           }
-        }
-        if (msgData.agentStatus)
-          setAgentStatus((prev) => ({ ...prev, ...msgData.agentStatus }));
-        if (msgData.pipeline) {
-          setPipeline((prev) => {
-            const exists = prev.find((p) => p.id === msgData.pipeline.id);
-            if (exists)
-              return prev.map((p) =>
-                p.id === msgData.pipeline.id ? msgData.pipeline : p
-              );
-            return [msgData.pipeline, ...prev];
-          });
-        }
-        if (msgData.activity)
-          setActivity((prev) => prependCapped(prev, msgData.activity));
-      } else {
-        const date = new Date(row.created_at || Date.now());
-        const logEntry: LogEntry = {
-          time: date.toLocaleTimeString(),
-          agent: row.agent_name || "System",
-          msg: row.message || "",
-          color: row.color || "text-zinc-400",
-        };
-        // ErrorEvent rows: show the code's label and help text rather than
-        // only "Error [CODE]: ...", and tell warnings from run failures.
-        if (row.log_type === "error" && row.metadata?.error_code !== undefined) {
-          Object.assign(logEntry, formatRunErrorLog(row.metadata, logEntry.msg));
-        }
-        if (accumulator) {
-          accumulator.historyLogs.push(logEntry);
+          if (msgData.agentStatus)
+            setAgentStatus((prev) => ({ ...prev, ...msgData.agentStatus }));
+          if (msgData.pipeline) {
+            setPipeline((prev) => {
+              const exists = prev.find((p) => p.id === msgData.pipeline.id);
+              if (exists)
+                return prev.map((p) =>
+                  p.id === msgData.pipeline.id ? msgData.pipeline : p
+                );
+              return [msgData.pipeline, ...prev];
+            });
+          }
+          if (msgData.activity)
+            setActivity((prev) => prependCapped(prev, msgData.activity));
         } else {
-          setLogs((prev) => appendCapped(prev, [logEntry]));
+          const date = new Date(row.created_at || Date.now());
+          const logEntry: LogEntry = {
+            time: date.toLocaleTimeString(),
+            agent: row.agent_name || "System",
+            msg: row.message || "",
+            color: row.color || "text-zinc-400",
+          };
+          // ErrorEvent rows: show the code's label and help text rather than
+          // only "Error [CODE]: ...", and tell warnings from run failures.
+          if (row.log_type === "error" && row.metadata?.error_code !== undefined) {
+            Object.assign(logEntry, formatRunErrorLog(row.metadata, logEntry.msg));
+          }
+          newLogs.push(logEntry);
         }
       }
+      if (tokens > 0 || latency !== null) {
+        setSystemHealth((prev) => ({
+          latency: latency ?? prev.latency,
+          tokensUsed: prev.tokensUsed + tokens,
+        }));
+      }
+      if (newLogs.length > 0) setLogs((prev) => appendCapped(prev, newLogs));
     };
 
-    const fetchHistory = async () => {
+    const poll = async () => {
       try {
-        // Page through the whole history: the API returns at most 1000 rows
-        // per request, and tokensUsed needs every ui_update row.
-        const PAGE = 1000;
-        const data: any[] = [];
+        // Page until a short page: the first poll loads the whole history,
+        // and tokensUsed needs every ui_update row.
         for (;;) {
-          const { data: page, error } = await supabase
-            .from("logs")
-            .select("*")
-            .eq("run_id", activeRunId)
-            .order("created_at", { ascending: true })
-            .order("id", { ascending: true })
-            .range(data.length, data.length + PAGE - 1);
-
+          // An empty cursor means "from the start".
+          const res = await fetch(
+            `${getBackendUrl()}/runs/${encodeURIComponent(activeRunId)}/logs?after=${encodeURIComponent(cursor ?? "")}`,
+            { headers: { Authorization: `Bearer ${tokenRef.current}` } }
+          );
           if (!isMounted) return;
-
-          if (error) {
-            console.error("Error fetching historical logs:", error);
-            setLogs((prev) =>
-              appendCapped(prev, [
-                {
-                  time: new Date().toLocaleTimeString(),
-                  agent: "System",
-                  msg: `Failed to load historical logs: ${error.message || String(error)}`,
-                  color: "text-red-400",
-                },
-              ])
-            );
-            return;
-          }
-          data.push(...(page ?? []));
-          if (!page || page.length < PAGE) break;
-        }
-
-        if (data.length > 0) {
-          const accumulator = {
-            historyLogs: [] as LogEntry[],
-            historyTokens: 0,
-            lastLatency: null as number | null,
-          };
-
-          data.forEach((row: any) => {
-            processLogRow(row, accumulator);
-          });
-
+          if (!res.ok) throw new Error(`Backend returned HTTP ${res.status}`);
+          const rows: any[] = (await res.json())?.logs ?? [];
           if (!isMounted) return;
-
-          if (
-            accumulator.historyTokens > 0 ||
-            accumulator.lastLatency !== null
-          ) {
-            setSystemHealth((prev) => ({
-              latency: accumulator.lastLatency ?? prev.latency,
-              // Add, not set: history loads twice and each row is
-              // counted once (processedLogIds skips rows already seen).
-              tokensUsed: prev.tokensUsed + accumulator.historyTokens,
-            }));
-          }
-
-          if (accumulator.historyLogs.length > 0) {
-            setLogs((prev) => appendCapped(prev, accumulator.historyLogs));
-          }
+          processRows(rows);
+          const last = rows.at(-1);
+          if (last) cursor = `${last.created_at},${last.id}`;
+          if (rows.length < LOG_PAGE_SIZE) break;
         }
+        failing = false;
       } catch (err) {
-        if (isMounted) {
-          console.error("Error fetching historical logs:", err);
+        if (!isMounted) return;
+        // Report once per outage, not on every poll; keep retrying.
+        if (!failing) {
+          console.error("Error fetching logs:", err);
           setLogs((prev) =>
             appendCapped(prev, [
               {
                 time: new Date().toLocaleTimeString(),
                 agent: "System",
-                msg: `Error loading historical logs: ${err instanceof Error ? err.message : String(err)}`,
+                msg: `Failed to load logs: ${err instanceof Error ? err.message : String(err)}`,
                 color: "text-red-400",
               },
             ])
           );
         }
-      } finally {
-        if (isMounted) {
-          isReplaying = false;
-          realtimeBuffer.forEach((row) => processLogRow(row));
-          realtimeBuffer.length = 0;
-        }
+        failing = true;
       }
+      // shortcut: also polls a finished run while it is on screen (one indexed
+      // query per tab every LOG_POLL_MS); stop on a terminal status if that matters.
+      if (isMounted) timer = setTimeout(poll, LOG_POLL_MS);
     };
-    fetchHistory();
-
-    const channel = supabase
-      .channel(`logs_${activeRunId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "logs",
-          filter: `run_id=eq.${activeRunId}`,
-        },
-        (payload) => {
-          if (!isMounted) return;
-          const row = payload.new as any;
-          if (isReplaying) {
-            realtimeBuffer.push(row);
-          } else {
-            processLogRow(row);
-          }
-        }
-      )
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          console.log(
-            `Subscribed to Supabase Realtime for run ${activeRunId}`
-          );
-          // Rows inserted after the first history load but before inserts
-          // were delivered would be lost: load once more to fill that gap.
-          if (!refetched) {
-            refetched = true;
-            fetchHistory();
-          }
-        }
-      });
+    poll();
 
     return () => {
       isMounted = false;
-      supabase.removeChannel(channel);
+      clearTimeout(timer);
     };
-  }, [activeRunId]);
+  }, [activeRunId, signedIn]);
 
   const state: LogsState = {
     logs,

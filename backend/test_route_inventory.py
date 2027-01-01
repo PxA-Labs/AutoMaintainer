@@ -121,6 +121,7 @@ TENANT = {
     ("POST", "/start"): lambda t: ("post", "/start", {"json": {"repo_name": t.repo}}),
     ("POST", "/stop"): lambda t: ("post", "/stop", {"json": {"run_id": t.run}}),
     ("GET", "/status/{run_id}"): lambda t: ("get", f"/status/{t.run}", {}),
+    ("GET", "/runs/{run_id}/logs"): lambda t: ("get", f"/runs/{t.run}/logs", {}),
     ("GET", "/runs/{run_id}/verifications"): lambda t: (
         "get",
         f"/runs/{t.run}/verifications",

@@ -3,99 +3,74 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Fake Supabase client: the history query reads `db` (capped at 1000 rows per
-// request, like PostgREST's max_rows), and the realtime callbacks are captured
-// so the test can report a channel status and push rows.
-const db: any[] = [];
-const realtime: { push?: (row: any) => void; status?: (s: string) => void } = {};
-const client = {
-  from: () => {
-    let from = 0;
-    let to = 999;
-    const q: any = {
-      select: () => q,
-      eq: () => q,
-      order: () => q,
-      range: (a: number, b: number) => {
-        from = a;
-        to = Math.min(b, a + 999);
-        return q;
-      },
-      then: (resolve: (r: unknown) => void) =>
-        resolve({ data: db.slice(from, to + 1), error: null }),
-    };
-    return q;
-  },
-  channel: () => {
-    const ch: any = {
-      on: (_type: string, _filter: unknown, cb: (p: any) => void) => {
-        realtime.push = (row) => cb({ new: row });
-        return ch;
-      },
-      subscribe: (cb: (s: string) => void) => {
-        realtime.status = cb;
-        return ch;
-      },
-    };
-    return ch;
-  },
-  removeChannel: vi.fn(),
-};
-vi.mock("@/lib/supabase", () => ({ getBrowserClient: () => client }));
+// A stable auth object: a new object per render would restart the poll.
+const auth = { session: { access_token: "t" } };
+vi.mock("@/lib/auth", () => ({ useAuth: () => auth }));
 
-import { useLogs } from "@/lib/hooks/use-logs";
+// Fake GET /runs/{id}/logs over `db`: rows after the `after` cursor, at most
+// LOG_PAGE_SIZE per response, like the backend.
+const db: any[] = [];
+const requests: string[] = [];
+let failNext = 0;
+
+function row(n: number, extra: Record<string, unknown> = {}) {
+  return { id: `id-${String(n).padStart(6, "0")}`, created_at: "2026-12-31T10:00:00+00:00", log_type: "log", ...extra };
+}
+
+import { useLogs, LOG_PAGE_SIZE, LOG_POLL_MS } from "@/lib/hooks/use-logs";
 import { MAX_ACTIVITY_ENTRIES, MAX_LOG_ENTRIES } from "@/lib/logs";
 
 describe("useLogs", () => {
   beforeEach(() => {
     db.length = 0;
-    realtime.push = undefined;
-    realtime.status = undefined;
+    requests.length = 0;
+    failNext = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requests.push(url);
+        if (failNext > 0) {
+          failNext -= 1;
+          return new Response("{}", { status: 502 });
+        }
+        const after = new URL(url, "http://x").searchParams.get("after");
+        const from = after ? db.findIndex((r) => `${r.created_at},${r.id}` === after) + 1 : 0;
+        return new Response(JSON.stringify({ logs: db.slice(from, from + LOG_PAGE_SIZE) }));
+      })
+    );
   });
 
-  it("caps realtime logs and activity", async () => {
-    const { result } = renderHook(() => useLogs("run-1"));
-    await waitFor(() => expect(realtime.push).toBeDefined());
-    // Let the (empty) history replay finish so rows are applied, not buffered.
-    await act(async () => realtime.status!("SUBSCRIBED"));
-
+  it("caps logs and activity", async () => {
     const total = MAX_LOG_ENTRIES + 500;
-    await act(async () => {
-      for (let i = 0; i < total; i++) {
-        realtime.push!({ id: `l${i}`, log_type: "log", message: `line ${i}` });
-      }
-      for (let i = 0; i < MAX_ACTIVITY_ENTRIES + 10; i++) {
-        realtime.push!({ id: `a${i}`, log_type: "ui_update", metadata: { activity: { id: i } } });
-      }
-    });
+    for (let i = 0; i < total; i++) db.push(row(i, { message: `line ${i}` }));
+    for (let i = 0; i < MAX_ACTIVITY_ENTRIES + 10; i++)
+      db.push(row(total + i, { log_type: "ui_update", metadata: { activity: { id: i } } }));
 
+    const { result } = renderHook(() => useLogs("run-1"));
+
+    await waitFor(() => expect(result.current.activity).toHaveLength(MAX_ACTIVITY_ENTRIES));
     expect(result.current.logs).toHaveLength(MAX_LOG_ENTRIES);
     expect(result.current.logs.at(-1)?.msg).toBe(`line ${total - 1}`);
-    expect(result.current.activity).toHaveLength(MAX_ACTIVITY_ENTRIES);
   });
 
   it("labels ErrorEvent rows by code and marks non-fatal ones as warnings", async () => {
-    const { result } = renderHook(() => useLogs("run-2"));
-    await waitFor(() => expect(realtime.push).toBeDefined());
-    await act(async () => realtime.status!("SUBSCRIBED"));
-
-    await act(async () => {
-      realtime.push!({
-        id: "e1",
+    db.push(
+      row(1, {
         log_type: "error",
         agent_name: "architect",
         message: "Error [REPO_SYNC_FAILED]: using the cached copy",
         metadata: { error_code: "REPO_SYNC_FAILED", message: "using the cached copy", fatal: false },
-      });
-      realtime.push!({
-        id: "e2",
+      }),
+      row(2, {
         log_type: "error",
         agent_name: "system",
         message: "Error [SOMETHING_NEW]: boom",
         metadata: { error_code: "SOMETHING_NEW", message: "boom", fatal: true },
-      });
-    });
+      })
+    );
+    const { result } = renderHook(() => useLogs("run-2"));
 
+    await waitFor(() => expect(result.current.logs).toHaveLength(3));
     const [sync, unknown] = result.current.logs.slice(-2);
     expect(sync).toMatchObject({
       msg: "Warning: Repository update failed [REPO_SYNC_FAILED]: using the cached copy",
@@ -108,22 +83,41 @@ describe("useLogs", () => {
     });
   });
 
-  it("loads all history, including rows written before the channel was ready (#726)", async () => {
-    for (let i = 0; i < 1000; i++) db.push({ id: `h${i}`, log_type: "log", message: `old ${i}` });
-    const { result } = renderHook(() => useLogs("run-3"));
-    await waitFor(() => expect(realtime.status).toBeDefined());
+  it(
+    "pages through the history, then picks up only new rows on the next poll",
+    async () => {
+      for (let i = 0; i < LOG_PAGE_SIZE + 1; i++) db.push(row(i, { message: `old ${i}` }));
+      db.push(row(LOG_PAGE_SIZE + 1, { log_type: "ui_update", metadata: { systemHealth: { tokensUsed: 7 } } }));
+      const { result } = renderHook(() => useLogs("run-3"));
+      await waitFor(() => expect(result.current.systemHealth.tokensUsed).toBe(7));
+      expect(result.current.logs).toHaveLength(1 + LOG_PAGE_SIZE + 1); // "Connecting..." + history
 
-    await act(async () => {}); // the first history load finishes
-    db.push({ id: "t", log_type: "ui_update", metadata: { systemHealth: { tokensUsed: 7 } } });
-    db.push({ id: "late", log_type: "log", message: "written before SUBSCRIBED" });
-    await act(async () => realtime.status!("SUBSCRIBED"));
+      db.push(row(LOG_PAGE_SIZE + 2, { message: "live" }));
+      await waitFor(() => expect(result.current.logs.at(-1)?.msg).toBe("live"), {
+        timeout: LOG_POLL_MS + 2000,
+      });
+      expect(result.current.logs).toHaveLength(1 + LOG_PAGE_SIZE + 2);
+      expect(result.current.systemHealth.tokensUsed).toBe(7);
+      expect(requests.at(-1)).toContain(
+        `/runs/run-3/logs?after=${encodeURIComponent(`2026-12-31T10:00:00+00:00,${row(LOG_PAGE_SIZE + 1).id}`)}`
+      );
+    },
+    LOG_POLL_MS + 5000
+  );
 
-    await waitFor(() =>
-      expect(result.current.logs.at(-1)?.msg).toBe("written before SUBSCRIBED")
-    );
-    expect(result.current.logs).toHaveLength(1 + 1001); // "Connecting..." + history
-    expect(result.current.systemHealth.tokensUsed).toBe(7);
-  });
+  it(
+    "reports a failed poll once and recovers on the next one",
+    async () => {
+      failNext = 1;
+      db.push(row(1, { message: "after the outage" }));
+      const { result } = renderHook(() => useLogs("run-4"));
+      await waitFor(() => expect(result.current.logs.at(-1)?.msg).toBe("Failed to load logs: Backend returned HTTP 502"));
+      await waitFor(() => expect(result.current.logs.at(-1)?.msg).toBe("after the outage"), {
+        timeout: LOG_POLL_MS + 2000,
+      });
+    },
+    LOG_POLL_MS + 5000
+  );
 
   it("caps locally added logs", () => {
     const { result } = renderHook(() => useLogs(null));
