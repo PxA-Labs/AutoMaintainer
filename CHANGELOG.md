@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation & Blueprints
+
+- **adr**: 0001 move the database to RDS for PostgreSQL and sign-in to Cognito ([#666](https://github.com/PxA-Labs/AutoMaintainer/pull/666)) - @purvanshjoshi
 ### Features
 
 - **db**: A psycopg2 data-access module for the login roles ([#760](https://github.com/PxA-Labs/AutoMaintainer/pull/760)) - @purvanshjoshi
