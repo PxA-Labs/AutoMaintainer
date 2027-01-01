@@ -1,28 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
-// Fake Supabase client: a signed-in session for authedFetch, and a
-// PostgREST query builder that records each table query and resolves with
-// the rows configured per table.
-const tables: Record<string, { data: any; error: any }> = {};
-const queries: { table: string; calls: [string, ...unknown[]][] }[] = [];
-
-function builder(table: string) {
-  const entry = { table, calls: [] as [string, ...unknown[]][] };
-  queries.push(entry);
-  const chain: any = {};
-  for (const name of ["select", "eq", "not", "order", "limit"]) {
-    chain[name] = (...args: unknown[]) => {
-      entry.calls.push([name, ...args]);
-      return chain;
-    };
-  }
-  chain.then = (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
-    Promise.resolve(tables[table] ?? { data: [], error: null }).then(resolve, reject);
-  return chain;
-}
-
+// Fake Supabase client: only the signed-in session authedFetch reads.
 let accessToken: string | null = "supabase-token";
 const client = {
   auth: {
@@ -30,7 +8,6 @@ const client = {
       data: { session: accessToken ? { access_token: accessToken } : null },
     }),
   },
-  from: (table: string) => builder(table),
 };
 vi.mock("@/lib/supabase", () => ({ getBrowserClient: () => client }));
 vi.mock("@/lib/config", () => ({ getBackendUrl: () => "https://api.example.test" }));
@@ -55,8 +32,6 @@ function respond(status: number, body: unknown) {
 
 beforeEach(() => {
   accessToken = "supabase-token";
-  queries.length = 0;
-  for (const key of Object.keys(tables)) delete tables[key];
 });
 
 describe("readSetupResult", () => {
@@ -201,44 +176,33 @@ describe("requestInstallUrl", () => {
 });
 
 describe("fetchGitHubAppState", () => {
-  it("reads the role, then the installations and repositories of that org", async () => {
-    tables.organization_members = { data: [{ org_id: "org-1", role: "admin" }], error: null };
-    tables.github_installations = {
-      data: [{ id: 42, account_login: "acme", suspended_at: null }],
-      error: null,
-    };
-    tables.repositories = {
-      data: [{ id: 7, full_name: "acme/widgets", github_installation_id: 42 }],
-      error: null,
-    };
+  const STATE = {
+    role: "admin",
+    installations: [{ id: 42, account_login: "acme", suspended_at: null }],
+    repositories: [{ id: 7, full_name: "acme/widgets", github_installation_id: 42 }],
+  };
 
-    const state = await fetchGitHubAppState("user-1");
+  it("reads the state from the API with the session token", async () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => respond(200, STATE));
+    vi.stubGlobal("fetch", fetchMock);
 
-    expect(state.role).toBe("admin");
-    expect(state.installations).toHaveLength(1);
-    expect(state.repositories[0].full_name).toBe("acme/widgets");
-    const member = queries.find((q) => q.table === "organization_members")!;
-    expect(member.calls).toContainEqual(["eq", "user_id", "user-1"]);
-    // Pending invites (joined_at null) are not memberships.
-    expect(member.calls).toContainEqual(["not", "joined_at", "is", null]);
-    for (const table of ["github_installations", "repositories"]) {
-      expect(queries.find((q) => q.table === table)!.calls).toContainEqual(["eq", "org_id", "org-1"]);
-    }
+    await expect(fetchGitHubAppState()).resolves.toEqual(STATE);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://api.example.test/github/app/state");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer supabase-token");
   });
 
-  it("returns empty lists without querying them when the user has no org", async () => {
-    tables.organization_members = { data: [], error: null };
-    await expect(fetchGitHubAppState("user-1")).resolves.toEqual({
+  it("treats 403 (no accepted membership yet) as an empty state", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => respond(403, { detail: "No organization membership found." })));
+    await expect(fetchGitHubAppState()).resolves.toEqual({
       role: null,
       installations: [],
       repositories: [],
     });
-    expect(queries.map((q) => q.table)).toEqual(["organization_members"]);
   });
 
-  it("surfaces a query error", async () => {
-    tables.organization_members = { data: [{ org_id: "org-1", role: "owner" }], error: null };
-    tables.repositories = { data: null, error: { message: "permission denied" } };
-    await expect(fetchGitHubAppState("user-1")).rejects.toThrow("permission denied");
+  it("surfaces any other error with the server's detail", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => respond(503, { detail: "Database not configured" })));
+    await expect(fetchGitHubAppState()).rejects.toThrow("Database not configured");
   });
 });

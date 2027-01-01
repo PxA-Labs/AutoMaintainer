@@ -59,7 +59,7 @@ export function useGitHubApp(userId: string | null): UseGitHubApp {
   // Resolves once the load has been applied (or superseded); never rejects.
   const load = useCallback((forUser: string): Promise<void> => {
     const loadId = ++loadIdRef.current;
-    return fetchGitHubAppState(forUser).then(
+    return fetchGitHubAppState().then(
       (next) => {
         if (loadId !== loadIdRef.current) return;
         setLoaded({ userId: forUser, state: next });

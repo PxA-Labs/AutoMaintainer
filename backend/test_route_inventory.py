@@ -165,6 +165,7 @@ ORG_SCOPED = {
         "rate-limited per user and per org."
     ),
     ("POST", "/github/app/install-url"): "Admin; state bound to caller and org.",
+    ("GET", "/github/app/state"): "Role and lists of the caller's org only.",
     ("PUT", "/organizations/pause"): (
         "Admin; the organization is the caller's, never taken from the body."
     ),
