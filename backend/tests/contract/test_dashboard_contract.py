@@ -70,6 +70,10 @@ DASHBOARD_CALLS = {
     ("POST", "/stop"): Call(body={"run_id": None}),
     # lib/hooks/use-agent-run.ts resumeRun() and the status poll
     ("GET", "/status/{}"): Call(reads=frozenset({"status", "repo_name"})),
+    # lib/hooks/use-logs.ts live-log poll
+    ("GET", "/runs/{}/logs"): Call(
+        query=frozenset({"after"}), reads=frozenset({"logs"})
+    ),
     # components/dashboard/DashboardShell.tsx (data.runs; RunHistory reads
     # id/status/repo_name/created_at of each run row)
     ("GET", "/runs"): Call(reads=frozenset({"runs"})),
