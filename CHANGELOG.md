@@ -9,8 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation & Blueprints
+
+- **adr**: 0001 move the database to RDS for PostgreSQL and sign-in to Cognito ([#666](https://github.com/PxA-Labs/AutoMaintainer/pull/666)) - @purvanshjoshi
+### Features
+
+- **db**: A psycopg2 data-access module for the login roles ([#760](https://github.com/PxA-Labs/AutoMaintainer/pull/760)) - @purvanshjoshi
+- **db**: Bootstrap plain PostgreSQL for the migrations, and test RLS on it ([#759](https://github.com/PxA-Labs/AutoMaintainer/pull/759)) - @purvanshjoshi
+- **github-app**: Read the GitHub App panel's data from the API ([#758](https://github.com/PxA-Labs/AutoMaintainer/pull/758)) - @purvanshjoshi
+- **logs**: Poll live run logs from the API instead of Supabase Realtime ([#757](https://github.com/PxA-Labs/AutoMaintainer/pull/757)) (closes [#755](https://github.com/PxA-Labs/AutoMaintainer/issues/755)) - @purvanshjoshi
 ### Bug Fixes
 
+- **redis**: Time out the API's Redis and Celery calls instead of hanging on a stuck Redis ([#751](https://github.com/PxA-Labs/AutoMaintainer/pull/751)) (closes [#742](https://github.com/PxA-Labs/AutoMaintainer/issues/742)) - @purvanshjoshi
+- **celery**: Give RAG indexing its own queue so it can't fill the maintenance worker ([#744](https://github.com/PxA-Labs/AutoMaintainer/pull/744)) (closes [#743](https://github.com/PxA-Labs/AutoMaintainer/issues/743)) - @purvanshjoshi
 - **celery**: Count transient retries apart from lock waits, and give webhooks and cleanup their own worker ([#739](https://github.com/PxA-Labs/AutoMaintainer/pull/739)) (closes [#721](https://github.com/PxA-Labs/AutoMaintainer/issues/721), [#722](https://github.com/PxA-Labs/AutoMaintainer/issues/722)) - @purvanshjoshi
 - **agents**: Stop the run when the issue can't be created, charge every tool retry, and fall back from draft PRs ([#738](https://github.com/PxA-Labs/AutoMaintainer/pull/738)) (closes [#717](https://github.com/PxA-Labs/AutoMaintainer/issues/717), [#718](https://github.com/PxA-Labs/AutoMaintainer/issues/718), [#728](https://github.com/PxA-Labs/AutoMaintainer/issues/728)) - @purvanshjoshi
 - **api**: Ignore unregistered-installation webhooks, take Celery calls off the event loop, stop IDE search at 100 matches ([#737](https://github.com/PxA-Labs/AutoMaintainer/pull/737)) (closes [#719](https://github.com/PxA-Labs/AutoMaintainer/issues/719), [#727](https://github.com/PxA-Labs/AutoMaintainer/issues/727), [#730](https://github.com/PxA-Labs/AutoMaintainer/issues/730)) - @purvanshjoshi
@@ -20,9 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **tasks**: Don't reap queued runs as stale while they wait for a worker slot ([#733](https://github.com/PxA-Labs/AutoMaintainer/pull/733)) (closes [#716](https://github.com/PxA-Labs/AutoMaintainer/issues/716)) - @purvanshjoshi
 ### CI/CD & Infrastructure
 
+- **deps**: Stop Dependabot proposing httpx 0.29 ([#741](https://github.com/PxA-Labs/AutoMaintainer/pull/741)) - @purvanshjoshi
 - **db**: Also run the contract and RLS tests on pushes to main ([#732](https://github.com/PxA-Labs/AutoMaintainer/pull/732)) - @purvanshjoshi
 ### Dependency Updates & Maintenance
 
+- **deps**: Bump langchain-core from 1.9.6 to 1.9.7 in /backend ([#748](https://github.com/PxA-Labs/AutoMaintainer/pull/748)) - @dependabot[bot]
+- **deps**: Bump python-dotenv from 1.2.4 to 1.2.5 in /backend ([#749](https://github.com/PxA-Labs/AutoMaintainer/pull/749)) - @dependabot[bot]
+- **deps**: Bump fastapi from 0.168.5 to 0.169.1 in /backend ([#746](https://github.com/PxA-Labs/AutoMaintainer/pull/746)) - @dependabot[bot]
+- **deps**: Bump amannn/action-semantic-pull-request from 6.1.4 to 6.1.5 ([#745](https://github.com/PxA-Labs/AutoMaintainer/pull/745)) - @dependabot[bot]
 - Delete dead code found in the v1.1.0 audit ([#740](https://github.com/PxA-Labs/AutoMaintainer/pull/740)) (closes [#731](https://github.com/PxA-Labs/AutoMaintainer/issues/731)) - @purvanshjoshi
 - **release**: Cut 1.1.0 and point the changelog compare links at the newest version ([#714](https://github.com/PxA-Labs/AutoMaintainer/pull/714)) - @purvanshjoshi
 
