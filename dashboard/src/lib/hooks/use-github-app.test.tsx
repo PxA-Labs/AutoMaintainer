@@ -39,7 +39,7 @@ describe("useGitHubApp", () => {
     await waitFor(() => expect(result.current.setupResult?.outcome).toBe("linked"));
     expect(window.location.search).toBe("?run=r1");
     await waitFor(() => expect(result.current.state).toEqual(ADMIN_STATE));
-    expect(fetchGitHubAppState).toHaveBeenCalledWith("user-1");
+    expect(fetchGitHubAppState).toHaveBeenCalled();
     expect(result.current.isAdmin).toBe(true);
 
     act(() => result.current.dismissSetupResult());

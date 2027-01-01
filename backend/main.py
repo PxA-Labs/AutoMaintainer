@@ -2263,6 +2263,38 @@ async def _github_user_id_of(sb, user_id: str) -> Optional[int]:
     return github_user_id_from_identities(getattr(auth_user, "identities", None))
 
 
+@app.get("/github/app/state")
+async def get_github_app_state(user: dict = Depends(get_current_user)):
+    """The caller's org role and the org's GitHub App installations and
+    repositories, for the dashboard's GitHub App panel."""
+    from agents import supabase as agents_supabase
+
+    sb = agents_supabase
+    if not sb:
+        raise HTTPException(status_code=503, detail="Database not configured")
+
+    org_id = user["org_id"]
+    installations = await asyncio.to_thread(
+        lambda: sb.table("github_installations")
+        .select("id, account_login, suspended_at")
+        .eq("org_id", org_id)
+        .order("account_login")
+        .execute()
+    )
+    repositories = await asyncio.to_thread(
+        lambda: sb.table("repositories")
+        .select("id, full_name, github_installation_id")
+        .eq("org_id", org_id)
+        .order("full_name")
+        .execute()
+    )
+    return {
+        "role": user.get("role"),
+        "installations": installations.data or [],
+        "repositories": repositories.data or [],
+    }
+
+
 @app.post("/github/app/install-url")
 async def github_app_install_url(user: dict = Depends(get_current_user)):
     """Return the GitHub App install URL with a signed, single-use ``state``

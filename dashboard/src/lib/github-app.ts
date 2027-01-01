@@ -16,7 +16,6 @@
  */
 
 import { authedFetch, UnauthenticatedError } from "@/lib/api";
-import { getBrowserClient } from "@/lib/supabase";
 
 /** Org roles allowed to install the App (backend ADMIN_ROLES). */
 export const ADMIN_ROLES: ReadonlySet<string> = new Set(["owner", "admin"]);
@@ -227,41 +226,15 @@ export interface GitHubAppState {
 }
 
 /**
- * The caller's org role and the org's installations and repositories, read
- * from Supabase under RLS. Uses the same membership as the backend's
- * get_current_user (earliest accepted membership), and scopes the lists to
- * that org so a member of several orgs sees the one the API acts for.
+ * The caller's org role and the org's installations and repositories, from
+ * GET /github/app/state. The API answers 403 when the user has no accepted
+ * membership yet; that is an empty state, not an error.
  */
-export async function fetchGitHubAppState(userId: string): Promise<GitHubAppState> {
-  const supabase = getBrowserClient();
-  const membership = await supabase
-    .from("organization_members")
-    .select("org_id, role")
-    .eq("user_id", userId)
-    .not("joined_at", "is", null)
-    .order("joined_at", { ascending: true })
-    .limit(1);
-  if (membership.error) throw new Error(membership.error.message);
-  const member = (membership.data?.[0] ?? null) as { org_id: string; role: string | null } | null;
-  if (!member) return { role: null, installations: [], repositories: [] };
-
-  const [installations, repositories] = await Promise.all([
-    supabase
-      .from("github_installations")
-      .select("id, account_login, suspended_at")
-      .eq("org_id", member.org_id)
-      .order("account_login", { ascending: true }),
-    supabase
-      .from("repositories")
-      .select("id, full_name, github_installation_id")
-      .eq("org_id", member.org_id)
-      .order("full_name", { ascending: true }),
-  ]);
-  if (installations.error) throw new Error(installations.error.message);
-  if (repositories.error) throw new Error(repositories.error.message);
-  return {
-    role: member.role,
-    installations: (installations.data ?? []) as GitHubInstallation[],
-    repositories: (repositories.data ?? []) as GitHubRepository[],
-  };
+export async function fetchGitHubAppState(): Promise<GitHubAppState> {
+  const res = await authedFetch("/github/app/state");
+  if (res.status === 403) return { role: null, installations: [], repositories: [] };
+  if (!res.ok) {
+    throw new Error((await readDetail(res)) ?? `Could not load the GitHub App state (HTTP ${res.status}).`);
+  }
+  return (await res.json()) as GitHubAppState;
 }
