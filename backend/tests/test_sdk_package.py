@@ -255,8 +255,9 @@ def test_every_subpackage_is_a_regular_package():
 
     assert runtime.__file__ is not None
     found = {m.name for m in pkgutil.iter_modules(runtime.__path__)}
-    # spend is new in #675: it never had a top-level name to alias.
-    assert found == set(RUNTIME_MODULES) | {"spend"}
+    # New modules that never had a top-level name to alias: spend (#675),
+    # db (ADR 0001, phase 2).
+    assert found == set(RUNTIME_MODULES) | {"spend", "db"}
 
 
 def test_every_runner_submodule_is_aliased():
