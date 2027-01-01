@@ -24,10 +24,11 @@ All `user_id`-style columns (`organization_members.user_id`, `runs.user_id`, `in
 ### 1. Database: Amazon RDS for PostgreSQL 16 with pgvector
 
 - Use one RDS for PostgreSQL 16 instance, the version CI already tests against (`ci-db.yml`). RDS for PostgreSQL supports the `pgvector` extension, so `code_chunks` and `match_code_chunks` keep working unchanged.
-- Keep the schema and the existing migration runner (`scripts/db-migrate`). Port only the Supabase-specific objects:
-  - Replace `auth.uid()` (11 uses, in policies and the helper functions they call) with an application function, for example `app.current_user_id()`, that reads `current_setting('app.user_id', true)::uuid`.
-  - Replace the Supabase roles (`anon`, `authenticated`, `service_role`, 74 references in `supabase_schema.sql`) with three roles: a **migration role that owns every table**, and an API role and a worker role that own none. Postgres skips RLS for a table's owner, and no migration sets `FORCE ROW LEVEL SECURITY`, so the API must never connect as the owner.
-  - Drop the `supabase_realtime` publication (see section 5) and the commented-out `auth.users` trigger.
+- Keep the schema, the migrations and the existing migration runner (`scripts/db-migrate`) unchanged. The migrations are also applied on Supabase until cutover, and an applied migration cannot be edited. Instead, `scripts/db-migrate/postgres_bootstrap.sql` (#759), run once per database before the migrations, gives plain Postgres what they expect from Supabase:
+  - the `anon`, `authenticated` and `service_role` roles (NOLOGIN; `service_role` bypasses RLS) with Supabase's default grants, so the 74 role references and every policy work as written;
+  - `auth.uid()` (11 uses), reading `current_setting('app.user_id', true)::uuid`, and an empty `auth.users` stand-in that one unused baseline function needs to compile;
+  - two login roles that own nothing: **`automaintainer_api`** connects with `options=-c role=authenticated`, so RLS applies, and **`automaintainer_worker`** connects with `options=-c role=service_role`. The tables are owned by the role that runs the migrations (the RDS master user). Postgres skips RLS for a table's owner, and no migration sets `FORCE ROW LEVEL SECURITY`, so the API must never connect as the owner.
+  - The `supabase_realtime` publication the baseline creates is harmless on RDS and unused after section 5. It is removed with the rest of Supabase in phase 5.
 - **Network access: only the backend VM, only over TLS.** The backend runs on Google Cloud, outside any AWS network, so RDS cannot sit in a private subnet reachable only by the backend. Instead:
   - the instance is publicly addressable, but its security group allows port 5432 **only from the VM's static external IP**; nothing else can open a connection;
   - TLS is required on the server (`rds.force_ssl = 1`), and the backend connects with `sslmode=verify-full` and the RDS CA bundle;
@@ -45,7 +46,7 @@ All `user_id`-style columns (`organization_members.user_id`, `runs.user_id`, `in
 
 - Authorization in the API stays the primary control. It already exists (`require_repo_write_access`, membership checks, `test_authz.py`).
 - RLS stays as defence in depth. Each API request runs in a transaction that first executes `SET LOCAL app.user_id = '<verified user id>'`, so the ported policies still apply. Workers use their own role with the access they need today through the service role.
-- The existing RLS test suite (`backend/tests/rls`, run against real Postgres in `ci-db.yml`) is ported to the new function and roles, and must pass before cutover. It includes a test that **connects as the API role** and confirms it cannot read another organization's rows; that test fails if the API role ever owns a table.
+- The existing RLS test suite (`backend/tests/rls`, run against real Postgres in `ci-db.yml`) builds its database with the bootstrap file (#759), and must pass before cutover. It includes a test that **connects as the API role** and confirms it cannot read another organization's rows; that test fails if the API role ever owns a table.
 
 ### 4. Authentication: Amazon Cognito (Amplify Auth)
 
@@ -99,7 +100,7 @@ All `user_id`-style columns (`organization_members.user_id`, `runs.user_id`, `in
 Five phases, each tracked by its own issue. Each phase is one or more PRs with their own tests, and the app keeps working on Supabase until phase 5:
 
 1. **Dashboard on Amplify Hosting (#752).** Independent of the database; uses the build settings from #670.
-2. **Database on RDS and the backend off `supabase-py` (#753).** Port the schema (`app.current_user_id()`, application roles, no Supabase objects) and run the RLS suite against plain Postgres 16 with pgvector. Then write a data-access module over `psycopg` and move the 12 backend files to it, module by module behind the existing tests. Add API endpoints for the dashboard's four direct reads, and switch the dashboard to them.
+2. **Database on RDS and the backend off `supabase-py` (#753).** Prepare plain Postgres for the unchanged migrations with a bootstrap file (roles, `auth.uid()` from `app.user_id`, login roles; done in #759) and run the RLS suite on it. Then write a data-access module over `psycopg` and move the 12 backend files to it, module by module behind the existing tests. Add API endpoints for the dashboard's four direct reads, and switch the dashboard to them.
 3. **Sign-in on Cognito (#754).** Prototype GitHub sign-in through Cognito first (section 4). Then add Amplify Auth in the dashboard and JWKS verification in the API, plus the `users` table and the trusted GitHub-id mapping.
 4. **Live logs from the API (#755).** Add the `GET /runs/{id}/logs` cursor endpoint, and poll it in `use-logs.ts`.
 5. **Cutover and Supabase removal (#756).** Dry-run the GitHub-id export and the data-only copy against a copy of the data. Then cut over in a maintenance window and keep Supabase read-only for the agreed period. Finally, remove `supabase-py`, `supabase/` and the Supabase settings and docs.
