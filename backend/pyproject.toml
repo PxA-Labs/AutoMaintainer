@@ -97,6 +97,11 @@ dev = [
     "black==26.12.0",
     "flake8==7.5.0",
 ]
+# Offline failure sweep of the tool agent (test_tool_agent_faults.py). Its own
+# group, so the app and the dev setup don't install it; agent-faults.yml does.
+agent-faults = [
+    "agentprobe-toolkit[langchain]>=1.12.0",
+]
 
 [tool.uv]
 # `uv sync` keeps managing only the dependencies of the app run from this

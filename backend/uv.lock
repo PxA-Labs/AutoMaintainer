@@ -11,6 +11,22 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "agentprobe-toolkit"
+version = "1.12.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/87/53/90fe2976db227a0a604755abec8660611e56749b8c44f3269148d57dfb1d/agentprobe_toolkit-1.12.0.tar.gz", hash = "sha256:5b286dce1054e373a19c3018137d7466281aff5a38be5a71647ea87b9d739974", size = 910182, upload-time = "2026-12-31T14:38:28.171Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8d/a3/1cd1189c62e3b2f0b0a436eb2a566caed8a6150ce699487d5fad20e9f32a/agentprobe_toolkit-1.12.0-py3-none-any.whl", hash = "sha256:23812aef1ed9fa2518fb69dee0623d08a9f5b1945bd47d8b8f7204f8982637a8", size = 338247, upload-time = "2026-12-31T14:38:26.354Z" },
+]
+
+[package.optional-dependencies]
+langchain = [
+    { name = "langchain" },
+    { name = "langchain-core" },
+    { name = "langgraph" },
+]
+
+[[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
 source = { registry = "https://pypi.org/simple" }
@@ -334,6 +350,9 @@ server = [
 ]
 
 [package.dev-dependencies]
+agent-faults = [
+    { name = "agentprobe-toolkit", extra = ["langchain"] },
+]
 dev = [
     { name = "black" },
     { name = "flake8" },
@@ -386,6 +405,7 @@ requires-dist = [
 provides-extras = ["adk", "server"]
 
 [package.metadata.requires-dev]
+agent-faults = [{ name = "agentprobe-toolkit", extras = ["langchain"], specifier = ">=1.12.0" }]
 dev = [
     { name = "black", specifier = "==26.12.0" },
     { name = "flake8", specifier = "==7.5.0" },
