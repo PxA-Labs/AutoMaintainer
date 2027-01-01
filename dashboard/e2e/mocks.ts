@@ -150,21 +150,20 @@ export interface LogRow {
 }
 
 /**
- * Mock the PostgREST `logs` query useLogs() makes for the selected run.
+ * Mock GET /runs/{id}/logs, which useLogs() polls for the selected run. Every
+ * poll after the first passes a cursor and gets no new rows.
  * Returns the run ids that were queried, in order.
  */
-export async function mockSupabaseLogs(
+export async function mockRunLogs(
   context: BrowserContext,
   rowsFor: (runId: string) => LogRow[] = () => []
 ) {
   const queried: string[] = [];
-  await context.route(`${E2E_SUPABASE_URL}/rest/v1/logs**`, (route) => {
-    if (route.request().method() === "OPTIONS") {
-      return route.fulfill({ status: 204, headers: CORS_HEADERS });
-    }
-    const runId = new URL(route.request().url()).searchParams.get("run_id")?.replace(/^eq\./, "") ?? "";
+  await context.route(/\/runs\/[^/]+\/logs(\?|$)/, (route) => {
+    const url = new URL(route.request().url());
+    const runId = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");
     queried.push(runId);
-    return json(route, rowsFor(runId));
+    return json(route, { run_id: runId, logs: url.searchParams.get("after") ? [] : rowsFor(runId) });
   });
   return queried;
 }

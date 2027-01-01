@@ -1695,6 +1695,79 @@
         "summary": "List Run Merge Decisions"
       }
     },
+    "/runs/{run_id}/logs": {
+      "get": {
+        "description": "Log rows of a run in the caller's organization, oldest first, after the\ncursor. The dashboard polls this for live logs (ADR 0001, phase 4).",
+        "operationId": "list_run_logs_runs__run_id__logs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "'<created_at>,<id>' of the last row already seen",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "'<created_at>,<id>' of the last row already seen",
+              "title": "After"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Run Logs"
+      }
+    },
     "/runs/{run_id}/verifications": {
       "get": {
         "description": "Verification audit rows of a run in the caller's organization, newest\nfirst (docs/VERIFICATION.md, \"Audit trail\").",

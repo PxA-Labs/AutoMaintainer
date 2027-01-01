@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./axe";
 import { E2E_ORIGIN, E2E_SUPABASE_URL } from "./env";
-import { API, isolateNetwork, json, mockSupabaseLogs, recordRequests, signIn } from "./mocks";
+import { API, isolateNetwork, json, mockRunLogs, recordRequests, signIn } from "./mocks";
 
 const RUN_ID = "11111111-2222-4333-8444-555555555555";
 
@@ -55,7 +55,7 @@ test.describe("signed out", () => {
 test.describe("signed in", () => {
   test("starting a run shows the running state and polls its status", async ({ page, context }) => {
     const token = await signIn(page);
-    const queriedLogs = await mockSupabaseLogs(context, (runId) => [
+    const queriedLogs = await mockRunLogs(context, (runId) => [
       {
         id: "log-1",
         run_id: runId,
@@ -99,7 +99,7 @@ test.describe("signed in", () => {
     expect(startBody).toEqual({ repo_name: "acme/widgets", target_issue: null });
     expect(startAuth).toBe(`Bearer ${token}`);
 
-    // Live logs for the new run are loaded from Supabase.
+    // Live logs for the new run are polled from the backend.
     await expect(page.getByText("Planning the fix for acme/widgets")).toBeVisible();
     expect(queriedLogs).toContain(RUN_ID);
     await expectNoA11yViolations(page, "dashboard with a running run");
@@ -117,7 +117,7 @@ test.describe("signed in", () => {
 
   test("run history is keyboard navigable", async ({ page, context }) => {
     await signIn(page);
-    const queriedLogs = await mockSupabaseLogs(context);
+    const queriedLogs = await mockRunLogs(context);
     const runs = [
       {
         id: "aaaaaaaa-0000-4000-8000-000000000001",

@@ -1024,19 +1024,9 @@ async def list_runs(
     }
 
 
-@app.get("/runs/{run_id}/verifications")
-async def list_run_verifications(run_id: uuid.UUID, org_id: str = Depends(get_org_id)):
-    """Verification audit rows of a run in the caller's organization, newest
-    first (docs/VERIFICATION.md, "Audit trail")."""
-    from agents import supabase as agents_supabase
-
-    sb = agents_supabase
-    if not sb:
-        raise HTTPException(status_code=503, detail="Database not configured")
-
-    run_key = str(run_id)
-    # Same check as /status: another org's run is indistinguishable from a
-    # missing one.
+async def _require_run_in_org(sb, run_key: str, org_id: str) -> None:
+    """404 unless the run belongs to the caller's org. Same answer as /status:
+    another org's run is indistinguishable from a missing one."""
     owned = await asyncio.to_thread(
         lambda: sb.table("runs")
         .select("id")
@@ -1048,6 +1038,65 @@ async def list_run_verifications(run_id: uuid.UUID, org_id: str = Depends(get_or
     )
     if not _row_or_none(owned):
         raise HTTPException(status_code=404, detail="Run not found")
+
+
+# Rows per /runs/{id}/logs response; dashboard/src/lib/hooks/use-logs.ts pages
+# until it gets fewer.
+RUN_LOGS_PAGE = 500
+
+
+@app.get("/runs/{run_id}/logs")
+async def list_run_logs(
+    run_id: uuid.UUID,
+    org_id: str = Depends(get_org_id),
+    after: Optional[str] = Query(
+        None, description="'<created_at>,<id>' of the last row already seen"
+    ),
+):
+    """Log rows of a run in the caller's organization, oldest first, after the
+    cursor. The dashboard polls this for live logs (ADR 0001, phase 4)."""
+    from agents import supabase as agents_supabase
+
+    sb = agents_supabase
+    if not sb:
+        raise HTTPException(status_code=503, detail="Database not configured")
+
+    run_key = str(run_id)
+    await _require_run_in_org(sb, run_key, org_id)
+
+    query = sb.table("logs").select("*").eq("run_id", run_key).eq("org_id", org_id)
+    if after:
+        # Parsed, not passed through, so the cursor cannot inject filters.
+        created_at, _, last_id = after.rpartition(",")
+        try:
+            created_at = datetime.fromisoformat(created_at).isoformat()
+            last_id = str(uuid.UUID(last_id))
+        except ValueError:
+            raise HTTPException(
+                status_code=422, detail="after must be '<created_at>,<id>'"
+            )
+        query = query.or_(
+            f'created_at.gt."{created_at}",'
+            f'and(created_at.eq."{created_at}",id.gt.{last_id})'
+        )
+    result = await asyncio.to_thread(
+        lambda: query.order("created_at").order("id").limit(RUN_LOGS_PAGE).execute()
+    )
+    return {"run_id": run_key, "logs": result.data or []}
+
+
+@app.get("/runs/{run_id}/verifications")
+async def list_run_verifications(run_id: uuid.UUID, org_id: str = Depends(get_org_id)):
+    """Verification audit rows of a run in the caller's organization, newest
+    first (docs/VERIFICATION.md, "Audit trail")."""
+    from agents import supabase as agents_supabase
+
+    sb = agents_supabase
+    if not sb:
+        raise HTTPException(status_code=503, detail="Database not configured")
+
+    run_key = str(run_id)
+    await _require_run_in_org(sb, run_key, org_id)
 
     # org_id again so a row can never leak even if it disagreed with its run.
     result = await asyncio.to_thread(
@@ -1075,19 +1124,7 @@ async def list_run_merge_decisions(
         raise HTTPException(status_code=503, detail="Database not configured")
 
     run_key = str(run_id)
-    # Same check as /status and /verifications: another org's run is
-    # indistinguishable from a missing one.
-    owned = await asyncio.to_thread(
-        lambda: sb.table("runs")
-        .select("id")
-        .eq("id", run_key)
-        .eq("org_id", org_id)
-        .limit(1)
-        .maybe_single()
-        .execute()
-    )
-    if not _row_or_none(owned):
-        raise HTTPException(status_code=404, detail="Run not found")
+    await _require_run_in_org(sb, run_key, org_id)
 
     result = await asyncio.to_thread(
         lambda: sb.table("merge_decisions")
