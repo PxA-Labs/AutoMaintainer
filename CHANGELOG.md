@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Features
 
+- **db**: Bootstrap plain PostgreSQL for the migrations, and test RLS on it ([#759](https://github.com/PxA-Labs/AutoMaintainer/pull/759)) - @purvanshjoshi
 - **github-app**: Read the GitHub App panel's data from the API ([#758](https://github.com/PxA-Labs/AutoMaintainer/pull/758)) - @purvanshjoshi
 - **logs**: Poll live run logs from the API instead of Supabase Realtime ([#757](https://github.com/PxA-Labs/AutoMaintainer/pull/757)) (closes [#755](https://github.com/PxA-Labs/AutoMaintainer/issues/755)) - @purvanshjoshi
 ### Bug Fixes
