@@ -1434,3 +1434,53 @@ def test_db_as_service_sees_every_org_and_rolls_back_on_error(pg):
             raise RuntimeError("boom")
     with pg.as_service() as cur:
         assert _run_orgs(cur) == {str(ORG_A), str(ORG_B)}
+
+
+def _set_pause_columns(db, table, key, **columns):
+    """Write pause columns as the superuser and commit, so pause's own
+    connection sees them (clients may only change them via set_pause_state)."""
+    with db.cursor() as cur:
+        assignments = sql.SQL(", ").join(
+            sql.SQL("{} = %s").format(sql.Identifier(c)) for c in columns
+        )
+        cur.execute(
+            sql.SQL("UPDATE {} SET {} WHERE id = %s").format(
+                sql.Identifier(table), assignments
+            ),
+            (*columns.values(), key),
+        )
+    db.commit()
+
+
+def test_pause_state_reads_postgres(db, pg, monkeypatch):
+    """pause's one SQL read, as the worker login: the repository row, then its
+    organization's, and a missing row fails closed for merges only."""
+    from automaintainer._runtime import pause
+
+    monkeypatch.delenv("AUTOMAINTAINER_PAUSED", raising=False)
+    monkeypatch.delenv("AUTOMAINTAINER_MERGES_FROZEN", raising=False)
+    repo, org = TENANT_B.repository_id, str(ORG_B)
+    clear = dict(paused_at=None, pause_reason=None, merges_frozen_at=None)
+    try:
+        assert pause.pause_state(repo, for_merge=True) is None
+
+        _set_pause_columns(
+            db, "repositories", repo, paused_at="2026-12-29", pause_reason="incident"
+        )
+        assert pause.pause_state(repo) == "repository is paused: incident"
+        _set_pause_columns(db, "repositories", repo, **clear)
+
+        _set_pause_columns(db, "organizations", org, merges_frozen_at="2026-12-29")
+        assert pause.pause_state(repo) is None
+        assert pause.pause_state(repo, for_merge=True) == (
+            f"{pause.FROZEN} for the organization"
+        )
+        _set_pause_columns(db, "organizations", org, paused_at="2026-12-29")
+        assert pause.pause_state(repo) == "organization is paused"
+    finally:
+        _set_pause_columns(db, "repositories", repo, **clear)
+        _set_pause_columns(db, "organizations", org, **clear)
+
+    missing = 2**31 - 1
+    assert pause.pause_state(missing) is None
+    assert pause.pause_state(missing, for_merge=True) == "pause state could not be read"

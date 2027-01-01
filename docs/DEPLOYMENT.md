@@ -630,6 +630,7 @@ Variables marked "off" are opt-in.
 |---|---|
 | `SUPABASE_URL` | Supabase project URL. |
 | `SUPABASE_SERVICE_KEY` | Supabase **service-role** key. It bypasses RLS, so keep it server-side only. |
+| `DATABASE_WORKER_URL` | PostgreSQL URL for worker and privileged reads (ADR 0001). **Required for pause controls**: without it, repository and organization pauses are not enforced. Until cutover it may point at the Supabase database, as a login that can `SET ROLE service_role`. |
 | `GROQ_API_KEY` | LLM provider key used by the agents. |
 | `REDIS_URL` | Celery broker and result backend, locks and rate limits. Use `rediss://` for TLS. |
 | `GITHUB_TOKEN` *or* `GITHUB_APP_ID` + `GITHUB_APP_PRIVATE_KEY` (or `GITHUB_APP_PRIVATE_KEY_PATH`) | GitHub access. Prefer the GitHub App, which has short-lived installation tokens. |

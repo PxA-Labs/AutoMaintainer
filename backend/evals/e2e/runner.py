@@ -29,7 +29,7 @@ import agents
 import change_limits
 import merge_audit
 from automaintainer import AutoMaintainerConfig, AutoMaintainerEngine
-from automaintainer._runtime import spend
+from automaintainer._runtime import pause, spend
 from automaintainer.config import ModelRouting
 from events import BaseEvent, EventEmitter, NodeTransitionEvent
 
@@ -67,6 +67,27 @@ def spend_redis_scope():
         yield
     finally:
         spend.get_redis_client = original
+
+
+# The fake database of the run in this context; pause reads PostgreSQL
+# directly (ADR 0001), not the client given to the engine, so route it here.
+_pause_db: contextvars.ContextVar = contextvars.ContextVar("_pause_db")
+_real_pause_read = pause._read
+_PAUSE_COLUMNS = "paused_at, pause_reason, merges_frozen_at"
+
+
+def _pause_read(repository_id):
+    client = _pause_db.get(None)
+    if client is None:  # not inside _run_engine: the real read
+        return _real_pause_read(repository_id)
+    query = client.table("repositories").select(
+        f"{_PAUSE_COLUMNS}, organizations({_PAUSE_COLUMNS})"
+    )
+    data = query.eq("id", repository_id).limit(1).execute().data
+    return data[0] if data else {}
+
+
+pause._read = _pause_read
 
 
 class Collector(EventEmitter):
@@ -156,6 +177,7 @@ async def _run_engine(
     world.supabase.table("repositories").insert(
         {"id": 1, "org_id": ORG_ID, "merge_policy": None}
     ).execute()
+    _pause_db.set(world.supabase)
     if on_ready:
         on_ready()  # rows exist: a pause set earlier would update nothing
     events = Collector()

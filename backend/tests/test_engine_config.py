@@ -718,6 +718,7 @@ NOT_COVERED = {
     "PATH": "program lookup for child processes, inherited from the host",
     # Persistence and hosting around the engine.
     "SUPABASE_URL": "persistence layer (runs/logs tables), not engine behaviour",
+    "DATABASE_WORKER_URL": "persistence layer (PostgreSQL, ADR 0001), not engine behaviour",
     "SUPABASE_SERVICE_KEY": "persistence layer credential, not engine behaviour",
     "REDIS_URL": "Celery broker, locks and quotas: worker infrastructure",
     "REDIS_SSL_CERT_REQS": "broker TLS: worker infrastructure",
