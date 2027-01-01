@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import type { BrowserContext, Page, Request, Route } from "@playwright/test";
-import { E2E_ORIGIN, E2E_SUPABASE_URL, SUPABASE_STORAGE_KEY } from "./env";
+import { E2E_ORIGIN, SUPABASE_STORAGE_KEY } from "./env";
 
 /** Same-origin backend endpoints the dashboard calls (see getBackendUrl). */
 export const API = {
@@ -12,6 +12,7 @@ export const API = {
   adminMetrics: `${E2E_ORIGIN}/admin/metrics`,
   adminRuns: `${E2E_ORIGIN}/admin/runs`,
   githubInstallUrl: `${E2E_ORIGIN}/github/app/install-url`,
+  githubAppState: `${E2E_ORIGIN}/github/app/state`,
   repo: (repo: string, rest: string) => `${E2E_ORIGIN}/repo/${encodeURIComponent(repo)}/${rest}`,
 };
 
@@ -61,10 +62,11 @@ export interface GitHubAppTables {
 }
 
 /**
- * Mock the PostgREST queries of fetchGitHubAppState() (lib/github-app.ts).
+ * Mock GET /github/app/state (fetchGitHubAppState() in lib/github-app.ts).
  * `tables` may be a function so a test can change the data mid-test (for
- * example after the setup redirect has linked an installation). Returns the
- * number of installation-list queries made so far.
+ * example after the setup redirect has linked an installation). No role
+ * means no membership, which the API answers with 403. Returns the number
+ * of state requests made so far.
  */
 export async function mockGitHubAppTables(
   context: BrowserContext,
@@ -72,20 +74,12 @@ export async function mockGitHubAppTables(
 ) {
   const current = () => (typeof tables === "function" ? tables() : tables);
   const counts = { installations: 0 };
-  const table = (name: string, rows: () => unknown[]) =>
-    context.route(`${E2E_SUPABASE_URL}/rest/v1/${name}?**`, (route) => {
-      if (route.request().method() === "OPTIONS") {
-        return route.fulfill({ status: 204, headers: CORS_HEADERS });
-      }
-      if (name === "github_installations") counts.installations += 1;
-      return json(route, rows());
-    });
-  await table("organization_members", () => {
-    const { role } = current();
-    return role ? [{ org_id: "org-1", role }] : [];
+  await context.route(API.githubAppState, (route) => {
+    counts.installations += 1;
+    const { role, installations = [], repositories = [] } = current();
+    if (!role) return json(route, { detail: "No organization membership found." }, 403);
+    return json(route, { role, installations, repositories });
   });
-  await table("github_installations", () => current().installations ?? []);
-  await table("repositories", () => current().repositories ?? []);
   return counts;
 }
 

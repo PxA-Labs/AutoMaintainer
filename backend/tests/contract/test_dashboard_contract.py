@@ -70,6 +70,10 @@ DASHBOARD_CALLS = {
     ("POST", "/stop"): Call(body={"run_id": None}),
     # lib/hooks/use-agent-run.ts resumeRun() and the status poll
     ("GET", "/status/{}"): Call(reads=frozenset({"status", "repo_name"})),
+    # lib/github-app.ts fetchGitHubAppState()
+    ("GET", "/github/app/state"): Call(
+        reads=frozenset({"role", "installations", "repositories"})
+    ),
     # lib/hooks/use-logs.ts live-log poll
     ("GET", "/runs/{}/logs"): Call(
         query=frozenset({"after"}), reads=frozenset({"logs"})
