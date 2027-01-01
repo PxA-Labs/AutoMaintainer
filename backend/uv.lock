@@ -353,7 +353,7 @@ requires-dist = [
     { name = "langchain", marker = "extra == 'server'" },
     { name = "langchain-core" },
     { name = "langchain-groq" },
-    { name = "langchain-mcp-adapters" },
+    { name = "langchain-mcp-adapters", specifier = ">=0.3.0" },
     { name = "langgraph" },
     { name = "litellm", marker = "extra == 'adk'", specifier = ">=1.109.1" },
     { name = "litellm", marker = "extra == 'server'", specifier = ">=1.105.1" },

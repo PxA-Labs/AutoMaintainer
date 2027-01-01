@@ -331,7 +331,7 @@ def _fake_mcp(monkeypatch):
         async def __aenter__(self):
             return self
 
-    async def load_mcp_tools(session):
+    async def load_mcp_tools(session, **kwargs):
         return []
 
     for name, attrs in {
