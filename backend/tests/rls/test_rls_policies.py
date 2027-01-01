@@ -1387,3 +1387,50 @@ def test_the_api_login_alone_reads_nothing_and_cannot_become_the_service_role(db
 def test_the_worker_login_reads_every_org(db):
     with login(db, "automaintainer_worker", "service_role") as cur:
         assert visible_orgs(cur, "runs") == {ORG_A, ORG_B}
+
+
+# --- automaintainer._runtime.db on those login roles -------------------------
+
+
+@pytest.fixture
+def pg(db, monkeypatch):
+    """automaintainer._runtime.db pointed at the test database. Transactions
+    run one after another, so each pool reuses its one open connection."""
+    from automaintainer._runtime import db as pg
+
+    monkeypatch.setenv("DATABASE_API_URL", make_dsn(db.dsn, user="automaintainer_api"))
+    monkeypatch.setenv(
+        "DATABASE_WORKER_URL", make_dsn(db.dsn, user="automaintainer_worker")
+    )
+    yield pg
+    for pool in pg._pools.values():
+        pool.closeall()
+    pg._pools.clear()
+
+
+def _run_orgs(cur):
+    cur.execute("SELECT DISTINCT org_id FROM runs")
+    return {row["org_id"] for row in cur.fetchall()}
+
+
+def test_db_as_user_sees_only_that_users_org_and_nothing_leaks(pg):
+    with pg.as_user(USER_A) as cur:
+        assert _run_orgs(cur) == {str(ORG_A)}
+    # Same pooled connection: app.user_id was local to the last transaction.
+    with pg._transaction("DATABASE_API_URL", "authenticated") as cur:
+        assert _run_orgs(cur) == set()
+    with pg.as_user(USER_B) as cur:
+        assert _run_orgs(cur) == {str(ORG_B)}
+    with pytest.raises(ValueError):
+        pg.as_user(None)
+
+
+def test_db_as_service_sees_every_org_and_rolls_back_on_error(pg):
+    with pg.as_service() as cur:
+        assert _run_orgs(cur) == {str(ORG_A), str(ORG_B)}
+    with pytest.raises(RuntimeError):
+        with pg.as_service() as cur:
+            cur.execute("DELETE FROM runs WHERE org_id = %s", (str(ORG_A),))
+            raise RuntimeError("boom")
+    with pg.as_service() as cur:
+        assert _run_orgs(cur) == {str(ORG_A), str(ORG_B)}
