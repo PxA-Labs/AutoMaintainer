@@ -8,7 +8,7 @@ from langgraph.prebuilt import create_react_agent
 import httpx
 from typing import TypedDict, Annotated
 import asyncio
-from github import Github
+from github import Github, InputGitAuthor
 import uuid
 import json
 import time
@@ -22,6 +22,10 @@ current_run_id = ContextVar("current_run_id")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 gh = Github(GITHUB_TOKEN) if GITHUB_TOKEN else None
+
+GIT_AUTHOR_NAME = os.getenv("GIT_AUTHOR_NAME", "Archit Mittal")
+GIT_AUTHOR_EMAIL = os.getenv("GIT_AUTHOR_EMAIL", "work.architmittal@gmail.com")
+git_author = InputGitAuthor(name=GIT_AUTHOR_NAME, email=GIT_AUTHOR_EMAIL)
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
@@ -319,29 +323,39 @@ async def architect_node(state: AgentState):
     repo_dir = os.path.abspath(
         os.path.join("/tmp", repo.replace("/", "_").replace("\\", "_"))
     )
-    repo_url = (
-        f"https://x-access-token:{GITHUB_TOKEN}@github.com/{repo}.git"
-        if GITHUB_TOKEN
-        else f"https://github.com/{repo}.git"
-    )
-    safe_repo_url = f"https://github.com/{repo}.git"
+    repo_url = f"https://github.com/{repo}.git"
+
+    # Use GIT_ASKPASS so the token never lands in .git/config or process args.
+    git_env = os.environ.copy()
+    if GITHUB_TOKEN:
+        askpass = os.path.join(repo_dir + "__askpass.sh")
+        with open(askpass, "w") as f:
+            f.write(f"#!/bin/sh\necho {GITHUB_TOKEN}\n")
+        os.chmod(askpass, 0o700)
+        git_env["GIT_ASKPASS"] = askpass
+        git_env["GIT_TERMINAL_PROMPT"] = "0"
 
     if not os.path.exists(repo_dir):
         try:
             clone_proc = await asyncio.create_subprocess_exec(
-                "git", "clone", repo_url, repo_dir
+                "git", "clone", repo_url, repo_dir, env=git_env
             )
             await clone_proc.communicate()
         except Exception as e:
-            print(f"Failed to clone repo {safe_repo_url}: {e}")
+            print(f"Failed to clone repo {repo_url}: {e}")
     else:
         try:
             pull_proc = await asyncio.create_subprocess_exec(
-                "git", "pull", "--ff-only", cwd=repo_dir
+                "git", "pull", "--ff-only", cwd=repo_dir, env=git_env
             )
             await pull_proc.communicate()
         except Exception as e:
-            print(f"Failed to pull repo {safe_repo_url}, continuing with cache: {e}")
+            print(f"Failed to pull repo {repo_url}, continuing with cache: {e}")
+
+    # Clean up askpass script
+    askpass_path = repo_dir + "__askpass.sh"
+    if os.path.exists(askpass_path):
+        os.unlink(askpass_path)
 
     if not os.path.exists(f"{repo_dir}/.gitnexus"):
         try:
@@ -739,6 +753,8 @@ async def implementer_node(state: AgentState):
                     message=f"Implement Feature for Issue #{issue_number}",
                     content=code_to_commit,
                     branch=branch_name,
+                    author=git_author,
+                    committer=git_author,
                 )
 
                 pr = gh_repo.create_pull(
@@ -774,6 +790,8 @@ async def implementer_node(state: AgentState):
                     content=code_to_commit,
                     sha=file.sha,
                     branch=branch_name,
+                    author=git_author,
+                    committer=git_author,
                 )
                 pr_number = state["pr_number"]
                 pr = gh_repo.get_pull(pr_number)

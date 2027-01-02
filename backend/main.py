@@ -1,18 +1,21 @@
 from fastapi import (
+    Depends,
     FastAPI,
     WebSocket,
     WebSocketDisconnect,
     BackgroundTasks,
     HTTPException,
+    Header,
 )
 from pydantic import BaseModel
-from github import Github
+from github import Github, InputGitAuthor
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional
 from agents import run_agent_loop
 import asyncio
+import hmac
 import json
 import uuid
 import httpx
@@ -26,7 +29,26 @@ from contextlib import asynccontextmanager
 
 logger = logging.getLogger(__name__)
 
+AUTOMAINTAINER_API_KEY = os.getenv("AUTOMAINTAINER_API_KEY", "")
+
+
+async def require_auth(authorization: Optional[str] = Header(None)):
+    """Reject requests when AUTOMAINTAINER_API_KEY is set and the caller
+    doesn't send a matching Bearer token."""
+    if not AUTOMAINTAINER_API_KEY:
+        return  # auth not configured — open (legacy behavior)
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Bearer token")
+    token = authorization.removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(token, AUTOMAINTAINER_API_KEY):
+        raise HTTPException(status_code=403, detail="Invalid API key")
+
+
 from pathlib import Path
+
+GIT_AUTHOR_NAME = os.getenv("GIT_AUTHOR_NAME", "Archit Mittal")
+GIT_AUTHOR_EMAIL = os.getenv("GIT_AUTHOR_EMAIL", "work.architmittal@gmail.com")
+git_author = InputGitAuthor(name=GIT_AUTHOR_NAME, email=GIT_AUTHOR_EMAIL)
 
 
 def get_safe_repo_dir(repo_name: str) -> Path:
@@ -55,6 +77,19 @@ gitnexus_process = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # SEC-AM-004: fail fast if Supabase service key leaks into client env vars
+    for var in os.environ:
+        if var.startswith("NEXT_PUBLIC_") and "SUPABASE" in var and "SERVICE" in var.upper():
+            raise RuntimeError(
+                f"FATAL: {var} exposes the Supabase service key to the browser. "
+                "Remove the NEXT_PUBLIC_ prefix — this key must stay server-side."
+            )
+    if not AUTOMAINTAINER_API_KEY:
+        logger.warning(
+            "AUTOMAINTAINER_API_KEY not set — all endpoints are open. "
+            "Set it to require Bearer auth."
+        )
+
     global gitnexus_process
     # Start the GitNexus MCP server in the background
     try:
@@ -106,8 +141,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -154,7 +189,7 @@ class FileCreateRequest(BaseModel):
 active_task: Optional[asyncio.Task] = None
 
 
-@app.post("/start")
+@app.post("/start", dependencies=[Depends(require_auth)])
 async def start_agents(req: StartRequest):
     global active_task
     if active_task and not active_task.done():
@@ -166,7 +201,7 @@ async def start_agents(req: StartRequest):
     return {"status": "started", "run_id": run_id}
 
 
-@app.post("/repo/{repo_name:path}/file")
+@app.post("/repo/{repo_name:path}/file", dependencies=[Depends(require_auth)])
 async def update_repo_file(repo_name: str, payload: FileUpdateRequest):
     token = os.getenv("GITHUB_TOKEN")
     if not token:
@@ -184,7 +219,14 @@ async def update_repo_file(repo_name: str, payload: FileUpdateRequest):
         payload.commit_message or f"Update {payload.file_path} via AutoMaintainer IDE"
     )
     try:
-        repo.update_file(file.path, message, payload.content, file.sha)
+        repo.update_file(
+            file.path,
+            message,
+            payload.content,
+            file.sha,
+            author=git_author,
+            committer=git_author,
+        )
 
         # Write to local clone so the IDE doesn't show stale reads
         repo_dir = get_safe_repo_dir(repo_name)
@@ -194,11 +236,12 @@ async def update_repo_file(repo_name: str, payload: FileUpdateRequest):
             target_path.write_text(payload.content, encoding="utf-8")
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to update file: {e}")
+        logger.exception("Failed to update file")
+        raise HTTPException(status_code=500, detail="Failed to update file")
     return {"status": "updated", "message": message}
 
 
-@app.post("/repo/{repo_name:path}/file/create")
+@app.post("/repo/{repo_name:path}/file/create", dependencies=[Depends(require_auth)])
 async def create_repo_file(repo_name: str, payload: FileCreateRequest):
     token = os.getenv("GITHUB_TOKEN")
     if not token:
@@ -220,7 +263,13 @@ async def create_repo_file(repo_name: str, payload: FileCreateRequest):
         actual_content = ""
 
     try:
-        repo.create_file(actual_path, message, actual_content)
+        repo.create_file(
+            actual_path,
+            message,
+            actual_content,
+            author=git_author,
+            committer=git_author,
+        )
 
         # Write to local clone
         repo_dir = get_safe_repo_dir(repo_name)
@@ -230,11 +279,12 @@ async def create_repo_file(repo_name: str, payload: FileCreateRequest):
             target_path.write_text(actual_content, encoding="utf-8")
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to create file: {e}")
+        logger.exception("Failed to create file")
+        raise HTTPException(status_code=500, detail="Failed to create file")
     return {"status": "created", "message": message}
 
 
-@app.delete("/repo/{repo_name:path}/file")
+@app.delete("/repo/{repo_name:path}/file", dependencies=[Depends(require_auth)])
 async def delete_repo_file(repo_name: str, file_path: str):
     token = os.getenv("GITHUB_TOKEN")
     if not token:
@@ -258,7 +308,13 @@ async def delete_repo_file(repo_name: str, file_path: str):
 
     message = f"Delete {file_path} via AutoMaintainer IDE"
     try:
-        repo.delete_file(file.path, message, file.sha)
+        repo.delete_file(
+            file.path,
+            message,
+            file.sha,
+            author=git_author,
+            committer=git_author,
+        )
 
         # Local delete
         import shutil
@@ -272,11 +328,12 @@ async def delete_repo_file(repo_name: str, file_path: str):
                 elif target_path.is_dir():
                     shutil.rmtree(target_path)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to delete file: {e}")
+        logger.exception("Failed to delete file")
+        raise HTTPException(status_code=500, detail="Failed to delete file")
     return {"status": "deleted", "message": message}
 
 
-@app.post("/stop")
+@app.post("/stop", dependencies=[Depends(require_auth)])
 async def stop_agents():
     global active_task
     if active_task and not active_task.done():
@@ -290,132 +347,10 @@ async def stop_agents():
     return {"status": "not_running"}
 
 
-@app.websocket("/api/terminal/ws")
-async def terminal_ws(websocket: WebSocket, repo_url: str = ""):
-    origin = websocket.headers.get("origin")
-    if origin and not (
-        origin.startswith("http://localhost")
-        or "huggingface.co" in origin
-        or origin.startswith("http://127.0.0.1")
-    ):
-        await websocket.close(code=1008)
-        return
-
-    await websocket.accept()
-
-    cwd = None
-    if repo_url:
-        from urllib.parse import urlparse
-
-        parsed = urlparse(repo_url)
-        repo_name = parsed.path.strip("/")
-        if repo_name.endswith(".git"):
-            repo_name = repo_name[:-4]
-
-        parts = [p for p in repo_name.split("/") if p]
-        if len(parts) >= 2:
-            repo_name = f"{parts[-2]}/{parts[-1]}"
-
-        clean_name = repo_name.replace("/", "_").replace("\\", "_")
-        base_tmp = os.path.abspath("/tmp")
-        repo_dir = os.path.abspath(os.path.join(base_tmp, clean_name))
-
-        if repo_dir.startswith(base_tmp + os.sep) and os.path.exists(repo_dir):
-            cwd = repo_dir
-
-    if sys.platform == "win32":
-        import pywinpty
-
-        cols, rows = 80, 24
-        pty = pywinpty.PTY(cols, rows)
-        pty.spawn(pywinpty.winpty.get_default_cmd(), cwd=cwd)
-
-        async def read_from_pty():
-            while True:
-                try:
-                    data = await asyncio.to_thread(pty.read)
-                    if data:
-                        await websocket.send_text(data)
-                    else:
-                        await asyncio.sleep(0.01)
-                except Exception:
-                    break
-
-        read_task = asyncio.create_task(read_from_pty())
-
-        try:
-            while True:
-                message = await websocket.receive_text()
-                if message.startswith('{"type":"resize"'):
-                    msg_data = json.loads(message)
-                    pty.set_size(msg_data["cols"], msg_data["rows"])
-                else:
-                    await asyncio.to_thread(pty.write, message)
-        except Exception:
-            pass
-        finally:
-            read_task.cancel()
-            try:
-                del pty
-            except Exception:
-                pass
-    else:
-        import pty
-        import fcntl
-        import termios
-        import struct
-        import signal
-
-        pid, fd = pty.fork()
-        if pid == 0:
-            if cwd:
-                os.chdir(cwd)
-            os.environ["TERM"] = "xterm-256color"
-            os.execv("/bin/bash", ["/bin/bash"])
-        else:
-
-            async def read_from_pty():
-                while True:
-                    try:
-                        data = await asyncio.to_thread(os.read, fd, 1024)
-                        if data:
-                            await websocket.send_text(
-                                data.decode("utf-8", errors="replace")
-                            )
-                        else:
-                            break
-                    except Exception:
-                        break
-
-            read_task = asyncio.create_task(read_from_pty())
-
-            try:
-                while True:
-                    message = await websocket.receive_text()
-                    if message.startswith('{"type":"resize"'):
-                        msg_data = json.loads(message)
-                        winsize = struct.pack(
-                            "HHHH", msg_data["rows"], msg_data["cols"], 0, 0
-                        )
-                        fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
-                    else:
-                        await asyncio.to_thread(os.write, fd, message.encode("utf-8"))
-            except Exception:
-                pass
-            finally:
-                read_task.cancel()
-                try:
-                    os.close(fd)
-                except Exception:
-                    pass
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                    os.waitpid(pid, 0)
-                except Exception:
-                    pass
+# SEC-AM-001: terminal endpoint removed — it gave unauthenticated RCE via pty.fork().
 
 
-@app.get("/repo/{repo_name:path}/tree")
+@app.get("/repo/{repo_name:path}/tree", dependencies=[Depends(require_auth)])
 def get_repo_tree(repo_name: str):
     repo_dir = get_safe_repo_dir(repo_name)
 
@@ -467,7 +402,7 @@ def get_repo_tree(repo_name: str):
     return {"name": repo_name, "type": "directory", "children": build_tree(repo_dir)}
 
 
-@app.get("/repo/{repo_name:path}/search")
+@app.get("/repo/{repo_name:path}/search", dependencies=[Depends(require_auth)])
 def search_repo(repo_name: str, q: str):
     repo_dir = get_safe_repo_dir(repo_name)
 
@@ -521,7 +456,7 @@ def search_repo(repo_name: str, q: str):
     return {"query": q, "results": results[:100]}
 
 
-@app.get("/repo/{repo_name:path}/file")
+@app.get("/repo/{repo_name:path}/file", dependencies=[Depends(require_auth)])
 def get_repo_file(repo_name: str, file_path: str):
     repo_dir = get_safe_repo_dir(repo_name)
     target_path = get_safe_target_path(repo_dir, file_path)

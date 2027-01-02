@@ -34,6 +34,9 @@ ENV PORT=7860
 # Hugging Face Spaces expose port 7860
 EXPOSE 7860
 
+RUN useradd -m appuser && chown -R appuser:appuser /app /tmp
+USER appuser
+
 WORKDIR /app/backend
 
 # Run FastAPI backend (which also serves the static Next.js frontend)
